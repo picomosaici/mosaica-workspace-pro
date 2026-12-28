@@ -15,8 +15,8 @@
  * COSA TOCCA:
  *   • package.json       (version, artifactName, uninstallDisplayName)
  *   • build/installer.nsh (!define DISPLAY_VERSION)
- *   • Guida_utente.html  (logo-badge + footer)
- *   • Guida_utente_EN.html (logo-badge + footer)
+ *   • Guida_utente.html, Guida_utente_EN.html e le loro copie in app/
+ *     (logo-badge + footer)
  *
  * COSA NON TOCCA (apposta):
  *   • build/CHANGELOG.txt → contiene narrativa per ogni release,
@@ -113,44 +113,31 @@ function patchInstallerNsh(v) {
   else             { note(rel, false, "DISPLAY_VERSION non trovato"); }
 }
 
-function patchGuidaIT(v) {
-  const rel = "Guida_utente.html";
-  if (!exists(rel)) return note(rel, false, "file non trovato");
-  const raw = read(rel);
-  let out = raw;
-  let hits = 0;
+// Le guide sono quattro: le due nella radice (vanno nell'installer) e le due
+// copie dentro app/ (quelle che si aprono con npm run dev). Hanno la versione
+// in due punti: l'etichetta in alto e il fondo pagina.
+const GUIDE = [
+  { rel: "Guida_utente.html",        su: "Guida Utente · V ", giu: "Aggiornata alla versione · V " },
+  { rel: "Guida_utente_EN.html",     su: "User Guide · V ",   giu: "Updated to version · V " },
+  { rel: "app/Guida_utente.html",    su: "Guida Utente · V ", giu: "Aggiornata alla versione · V " },
+  { rel: "app/Guida_utente_EN.html", su: "User Guide · V ",   giu: "Updated to version · V " }
+];
 
-  // logo-badge: "Guida Utente · V MM.YYYY"
-  out = out.replace(/(Guida Utente · V )\d{1,2}\.\d{4}/, (m, a) => {
-    hits++; return `${a}${v.mmYYYY}`;
-  });
-  // footer: "Aggiornata alla versione · V MM.YYYY"
-  out = out.replace(/(Aggiornata alla versione · V )\d{1,2}\.\d{4}/, (m, a) => {
-    hits++; return `${a}${v.mmYYYY}`;
-  });
-
-  if (out !== raw) { write(rel, out); note(rel, true, `${hits} occorrenze sostituite`); }
-  else             { note(rel, false, "header/footer non trovati nei formati attesi"); }
-}
-
-function patchGuidaEN(v) {
-  const rel = "Guida_utente_EN.html";
-  if (!exists(rel)) return note(rel, false, "file non trovato");
-  const raw = read(rel);
-  let out = raw;
-  let hits = 0;
-
-  // logo-badge: "User Guide · V MM.YYYY"
-  out = out.replace(/(User Guide · V )\d{1,2}\.\d{4}/, (m, a) => {
-    hits++; return `${a}${v.mmYYYY}`;
-  });
-  // footer: "Updated to version · V MM.YYYY"
-  out = out.replace(/(Updated to version · V )\d{1,2}\.\d{4}/, (m, a) => {
-    hits++; return `${a}${v.mmYYYY}`;
-  });
-
-  if (out !== raw) { write(rel, out); note(rel, true, `${hits} occorrenze sostituite`); }
-  else             { note(rel, false, "header/footer non trovati nei formati attesi"); }
+function patchGuide(v) {
+  for (const g of GUIDE) {
+    if (!exists(g.rel)) { note(g.rel, false, "file non trovato"); continue; }
+    const raw = read(g.rel);
+    let hits = 0;
+    let out = raw;
+    for (const testo of [g.su, g.giu]) {
+      out = out.replace(new RegExp(`(${testo})\\d{1,2}\\.\\d{4}`), (m, a) => {
+        hits++; return `${a}${v.mmYYYY}`;
+      });
+    }
+    if (hits < 2)         note(g.rel, false, `versione trovata in ${hits} punti su 2 (in alto e in fondo)`);
+    else if (out === raw) note(g.rel, true, `già alla versione ${v.mmYYYY}`);
+    else { write(g.rel, out); note(g.rel, true, `${hits} occorrenze sostituite`); }
+  }
 }
 
 function checkChangelog(v) {
@@ -195,8 +182,7 @@ Esempi:
 La versione verrà propagata in:
   - package.json (version, artifactName, uninstallDisplayName)
   - build/installer.nsh (DISPLAY_VERSION)
-  - Guida_utente.html (header + footer)
-  - Guida_utente_EN.html (header + footer)
+  - Guida_utente.html e Guida_utente_EN.html, anche in app/ (header + footer)
 
 Il file build/CHANGELOG.txt NON viene modificato (contiene narrativa
 specifica della release): lo script controlla solo che esista una
@@ -216,8 +202,7 @@ sezione per la nuova versione e ti avvisa se manca.
 
   patchPackageJson(v);
   patchInstallerNsh(v);
-  patchGuidaIT(v);
-  patchGuidaEN(v);
+  patchGuide(v);
   checkChangelog(v);
 
   console.log("📋 Risultato:");

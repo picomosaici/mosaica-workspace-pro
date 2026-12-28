@@ -1,0 +1,32 @@
+three.js dentro Mosaica Workspace Pro — cantiere «Mano Libera» (Fetta 1, 17/11/2026)
+=====================================================================================
+
+Cosa:      la Scena 3D (scenaModelli.js) usa three.js per mostrare i modelli 3D, metterli in posa
+           e fotografarli come sfondo. Si carica solo entrando in Scena (pulsante 🧊).
+Versione:  three@0.187.0 (npm, «r187»). FISSATA: non si aggiorna mai senza un cantiere.
+Da dove:   pacchetto npm «three» 0.187.0 — i file sono copiati così come sono, senza modifiche.
+
+I file (e perché ci sono)
+-------------------------
+three.module.js, three.core.js            il motore (moduli ES: index.html ha la mappa degli import)
+addons/loaders/GLTFLoader.js               glTF / GLB (Sketchfab, Poly Haven)
+addons/loaders/OBJLoader.js, MTLLoader.js  OBJ coi suoi materiali
+addons/loaders/STLLoader.js                STL
+addons/loaders/FBXLoader.js                FBX
+addons/loaders/DRACOLoader.js              glTF compressi con Draco
+addons/controls/TransformControls.js       il gizmo (Ruota, Scala)
+addons/utils/BufferGeometryUtils.js,
+addons/utils/SkeletonUtils.js,
+addons/curves/NURBSCurve.js, NURBSUtils.js,
+addons/libs/fflate.module.js               servono ai caricatori qui sopra
+addons/libs/draco/draco_decoder.js         il decodificatore Draco in JavaScript
+                                           (⚠ NON la versione WebAssembly: la CSP di Mosaica
+                                           blocca WebAssembly, trappola 334 del cantiere)
+
+Licenze
+-------
+three.js                MIT — LICENSE-three.txt (Copyright © 2010-2026 three.js authors)
+fflate                  MIT — LICENSE-fflate.txt (Copyright © Arjun Barrett)
+Draco (decodificatore)  Apache 2.0 — addons/libs/draco/LICENSE-draco.txt (Google)
+
+Non ci sono: KTX2Loader (vuole WebAssembly), gli altri caricatori, gli esempi, i tipi TypeScript.

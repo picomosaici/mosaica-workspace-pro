@@ -135,33 +135,46 @@
         )
       );
 
-      clones.forEach((cl) => {
-        if (mode === "outline") {
-          // ── Determina il colore del contorno ─────────────────
-          let strokeColor;
-          if (typeof cl.fill === "string" && cl.fill && cl.fill !== "transparent") {
-            // Tinta unita → contorno = colore del riempimento
-            strokeColor = cl.fill;
-          } else if (isPatternFill(cl.fill)) {
-            // Texture caricata dall'utente → contorno NERO
-            strokeColor = "#000000";
-          } else if (typeof cl.stroke === "string" && cl.stroke) {
-            // Forma senza fill ma con stroke esistente → mantieni
-            strokeColor = cl.stroke;
-          } else {
-            strokeColor = "#000000";
-          }
-
-          // Larghezza stroke ragionevole in pixel canvas.
-          // 1.5 px è ben visibile sia a video che in stampa vettoriale.
-          cl.set({
-            fill: null, // niente riempimento
-            stroke: strokeColor,
-            strokeWidth: 1.5,
-            strokeUniform: true, // non si deforma con scale non uniformi
-            paintFirst: "stroke"
-          });
+      // (Caccia ai bug, 24/12/2026) Un gruppo è una scatola: il colore ce l'hanno
+      // le tessere che stanno dentro. «Solo contorni» cambiava la scatola e le
+      // tessere restavano piene. Ora si scende fino a loro, a ogni livello.
+      const soloContorno = (cl) => {
+        if (Array.isArray(cl._objects)) {
+          cl._objects.forEach(soloContorno);
+          cl.dirty = true;
+          return;
         }
+        // ── Determina il colore del contorno ─────────────────
+        let strokeColor;
+        if (typeof cl.fill === "string" && cl.fill && cl.fill !== "transparent") {
+          // Tinta unita → contorno = colore del riempimento
+          strokeColor = cl.fill;
+        } else if (isPatternFill(cl.fill)) {
+          // Texture caricata dall'utente → contorno NERO
+          strokeColor = "#000000";
+        } else if (typeof cl.stroke === "string" && cl.stroke) {
+          // Forma senza fill ma con stroke esistente → mantieni
+          strokeColor = cl.stroke;
+        } else {
+          strokeColor = "#000000";
+        }
+
+        // Larghezza stroke ragionevole in pixel canvas.
+        // 1.5 px è ben visibile sia a video che in stampa vettoriale.
+        // lo spessore nuovo non deve spostare la tessera
+        const centro = cl.getCenterPoint();
+        cl.set({
+          fill: null, // niente riempimento
+          stroke: strokeColor,
+          strokeWidth: 1.5,
+          strokeUniform: true, // non si deforma con scale non uniformi
+          paintFirst: "stroke"
+        });
+        cl.setPositionByOrigin(centro, "center", "center");
+      };
+
+      clones.forEach((cl) => {
+        if (mode === "outline") soloContorno(cl);
         // mode === "filled" → nessuna modifica, manteniamo fill/stroke originali
 
         tempFabric.add(cl);

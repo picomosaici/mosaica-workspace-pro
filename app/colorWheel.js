@@ -964,13 +964,16 @@
     });
   }
 
-  function pickStart() {
+  // onTake (Fetta 5 della caccia): chi ha acceso il contagocce vuole il colore per sé (la miscela). Allora la ruota
+  // e le tessere non si toccano.
+  function pickStart(onTake) {
     if (PK.on) {
       pickCancel();
       return;
     }
     if (!lowerEl()) return;
     PK.on = true;
+    PK.onTake = typeof onTake === "function" ? onTake : null;
     document.body.classList.add("cw-picking");
     const b = $("cwPickBtn");
     if (b) {
@@ -984,6 +987,7 @@
   }
   function pickEnd() {
     PK.on = false;
+    PK.onTake = null;
     if (PK.raf) {
       cancelAnimationFrame(PK.raf);
       PK.raf = 0;
@@ -1003,9 +1007,13 @@
     if (!silent) toast(T("colorWheel.pick.toast.cancelled", null, "🎯 Contagocce annullato"));
   }
   function pickTake(e) {
-    const rgb = sampleAt(e.clientX, e.clientY, !!e.shiftKey);
+    const rgb = sampleAt(e.clientX, e.clientY, !!e.shiftKey), onTake = PK.onTake;
     pickEnd();
     if (!rgb) return;
+    if (onTake) {
+      onTake(rgb);
+      return;
+    }
     S.typed = null;
     setRgb(rgb, true);
     commit(); // le tessere: renderer.js fa il suo passo di Ctrl+Z e il suo avviso; la penna: freehandDrawing.js
@@ -1239,12 +1247,25 @@
     },
     apply: () => commit(),
     toPrint,
+    // Fetta 5 della caccia, per la miscela (colorMixer.js): il colore entra nella ruota e va alle tessere (o alla
+    // penna) come se l'avesse scelto la mano — anteprima mentre si trascina, un solo passo di Ctrl+Z alla fine.
+    preview: (rgb) => {
+      S.typed = null;
+      setRgb(rgb, true);
+      send(rgbToHex(S.rgb), false);
+    },
+    use: (rgb) => {
+      S.typed = null;
+      setRgb(rgb, true);
+      commit();
+    },
+    keepOnScreen: () => keepOnScreen(),
     // Fetta 4-bis: per chi lavora la ruota, la ruota della penna, il contagocce
     target: () => S.target,
     openForStroke: () => openForStroke($("strokeColorPicker")),
     close: () => hidePopup(),
     pick: {
-      start: () => pickStart(),
+      start: (onTake) => pickStart(onTake),
       cancel: () => pickCancel(true),
       active: () => PK.on,
       sample: (x, y, avg) => sampleAt(x, y, !!avg)

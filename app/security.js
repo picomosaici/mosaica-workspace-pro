@@ -12,7 +12,11 @@
 //
 //   Mosaica è un'app di disegno offline: NON deve mai aprire
 //   pagine web, NON deve mai eseguire codice arrivato dalla
-//   rete, NON deve mai chiedere camera/microfono/geolocazione.
+//   rete, NON deve mai chiedere microfono/geolocazione.
+//   La FOTOCAMERA sì, dal 26/12/2026, ma per una cosa sola: la
+//   webcam della miscela dei colori (colorCam.js), che si accende
+//   quando si preme 📷 e si spegne col pannello. Solo immagine,
+//   solo dalla pagina di Mosaica; niente viene salvato o spedito.
 //   Questo modulo si assicura che resti così, anche in caso di
 //   bug o di file di progetto malformato.
 //
@@ -32,7 +36,8 @@
 //       - blocco webview annidate
 //   • Hardening session:
 //       - Content-Security-Policy iniettato come header HTTP
-//       - permission request handler che nega tutto
+//       - permission request handler che nega tutto, tranne la
+//         sola immagine della webcam alla pagina di Mosaica
 //   • Audit log su userData/security.log con rotation a 512 KB
 //
 //  COMPATIBILITÀ:
@@ -412,6 +417,21 @@ const CSP_STRING = [
   "worker-src 'self' file: blob:"
 ].join("; ");
 
+// La webcam della miscela dei colori: si concede SOLO l'immagine (mai il microfono), SOLO alla pagina principale di
+// Mosaica caricata dal disco. Tutto il resto resta negato.
+function _isOwnPage(wc, details) {
+  try {
+    if (details && details.isMainFrame === false) return false;
+    return !!(wc && !wc.isDestroyed() && /^file:\/\/.*\/index\.html(?:[?#].*)?$/i.test(wc.getURL()));
+  } catch (_) {
+    return false;
+  }
+}
+function _cameraOnly(details) {
+  const t = details && details.mediaTypes;
+  return Array.isArray(t) && t.length > 0 && t.every((x) => x === "video");
+}
+
 /**
  * Applica CSP + permission handler alla sessione del renderer.
  * Deve essere chiamato PRIMA di mainWindow.loadFile(), così la
@@ -421,9 +441,15 @@ function lockDownSession(ses) {
   if (!ses) return;
 
   // 1) Permessi: Mosaica è un'app di disegno offline → neghiamo TUTTO
-  //    (camera, microfono, geolocazione, notifiche, midi, clipboard-read…)
+  //    (microfono, geolocazione, notifiche, midi, clipboard-read…), tranne
+  //    la sola immagine della webcam per la miscela dei colori
   try {
-    ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+    ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      if (permission === "media" && _cameraOnly(details) && _isOwnPage(webContents, details)) {
+        logSecurityEvent("info", "camera_granted", {});
+        callback(true);
+        return;
+      }
       logSecurityEvent("info", "permission_denied", { permission });
       callback(false);
     });
@@ -431,7 +457,9 @@ function lockDownSession(ses) {
 
   if (typeof ses.setPermissionCheckHandler === "function") {
     try {
-      ses.setPermissionCheckHandler((/* wc, permission */) => false);
+      // serve a leggere i NOMI delle webcam collegate (integrata, USB, telefono)
+      ses.setPermissionCheckHandler((wc, permission, _origin, details) =>
+        permission === "media" && !!details && details.mediaType === "video" && _isOwnPage(wc, details));
     } catch (_) {}
   }
 

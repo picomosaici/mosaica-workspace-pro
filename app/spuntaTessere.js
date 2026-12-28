@@ -1836,7 +1836,7 @@
     if (hint) {
       hint.textContent = st.conTratti
         ? tr("inspector.curva.max", { a: mm2(st.inizioMaxMm), b: mm2(st.fineMaxMm) }, "Al massimo {a} / {b} mm")
-        : tr("inspector.curva.noStraight", null, "Inizio e fine curvatura: solo sui settori più stretti di mezzo cerchio e con la curva sopra 0 %");
+        : tr("inspector.curva.noStraight", null, "Inizio e fine curvatura: solo con la curva sopra 0 %");
     }
     const rim = byId("curvaInteraBtn");
     if (rim) rim.style.display = (st.curva < 1 || st.inizioMm > 0 || st.fineMm > 0) && !bloccata(o) ? "" : "none";
@@ -1938,7 +1938,7 @@
     // il capo e lo spigolo delle tangenti T, sul foglio: il pallino scorre
     // sul segmento capo → T (fino al 99 %, come il campo)
     const E = capi.w(k === "a" ? { x: e0.x1, y: e0.y1 } : { x: e0.x2, y: e0.y2 });
-    const T = capi.w(capi.ft.tg.T);
+    const T = capi.w(k === "a" ? capi.ft.tg.T1 : capi.ft.tg.T2); // sul mezzo cerchio uno per capo
     const L = Math.hypot(T.x - E.x, T.y - E.y);
     if (!(L > 0)) return;
     const sh = o.__shape;

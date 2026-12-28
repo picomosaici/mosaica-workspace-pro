@@ -2039,6 +2039,8 @@
   }
   // Marca "sporco" per l'autosave (riusa il debounce undo o pushState).
   function _markDirty() {
+    // il perimetro non sta nella storia: l'autosalvataggio lo si avvisa qui
+    try { const c = _canvas(); if (c) c.fire("mosaica:storia"); } catch (e) {}
     if (typeof window.pushState === "function") window.pushState();
     else if (typeof pushState === "function") pushState();
   }
@@ -2053,7 +2055,10 @@
     savedSelection = c.selection;
     c.isDrawingMode = false;
     c.selection = false;
-    c.discardActiveObject && c.discardActiveObject();
+    if (c.discardActiveObject && c.getActiveObject && c.getActiveObject()) {
+      c.discardActiveObject();
+      c.requestRenderAll();         // senza, le maniglie della tessera restavano disegnate
+    }
 
     // ── P4: il cursore NON deve cambiare passando sopra le tessere, altrimenti
     //    Fabric muove l'hover-cursor e l'utente perde il riferimento esatto del
@@ -3040,17 +3045,56 @@
 
     // Se si passa ad un altro strumento mentre la modalita' e' aperta, la
     // modalita' si chiude (coerente col pennello-lazo). Vale anche per penna,
-    // gomma e acquerello: chi li clicca vuole disegnare, non manovrare punti.
-    ["selectToolBtn", "addShapeBtn", "customShapeBtn",
-     "lassoSelectBtn", "lassoBrushBtn", "canvasVerticalBtn", "canvasHorizontalBtn",
-     "freehandBtn", "eraserBtn", "watercolorBtn"]
-      .forEach((id) => {
-        const b = document.getElementById(id);
-        if (b && !b.__ftHook) {
-          b.__ftHook = true;
-          b.addEventListener("click", () => { if (mode) exitMode({ silent: true }); });
+    // gomma, acquerello e timbro: chi li clicca vuole disegnare, non manovrare
+    // punti.
+    //
+    // ⚠ IN CATTURA su document, cioe' PRIMA del pulsante (Caccia ai bug,
+    //   24/12/2026). Prima l'uscita arrivava DOPO: la penna accendeva
+    //   canvas.isDrawingMode e l'uscita da ⬡ lo rimetteva com'era all'ingresso,
+    //   spento. Il pulsante era acceso, la penna morta e il perimetro invisibile
+    //   (si disegna solo con uno strumento attivo): bisognava accendere e
+    //   spegnere gli strumenti piu' volte.
+    //   E se lo strumento cliccato era GIA' in mano quando si e' aperto ⬡, il suo
+    //   pulsante lo spegnerebbe (e' un interruttore): il click si ferma qui, si
+    //   esce da ⬡ e lo strumento resta in mano.
+    if (!document.__ftUscitaBound) {
+      document.__ftUscitaBound = true;
+      const USCITE = [
+        "#selectToolBtn", "#addShapeBtn", "#customShapeBtn", "#lassoSelectBtn", "#lassoBrushBtn",
+        "#canvasVerticalBtn", "#canvasHorizontalBtn", "#freehandBtn", "#eraserBtn", "#watercolorBtn",
+        "#stampBtn", "#scenaBtn", "#manoLiberaBtn"
+      ].join(",");
+      document.addEventListener("click", (e) => {
+        if (!mode) return;
+        const b = e.target && e.target.closest ? e.target.closest(USCITE) : null;
+        if (!b) return;
+        exitMode({ silent: true });
+        // lo strumento che era in mano: lo dicono le flag di freehandDrawing.js
+        const inMano = _activeFreehandTool();
+        const suo = { freehandBtn: "pen", eraserBtn: "eraser", watercolorBtn: "watercolor" }[b.id];
+        if (suo && suo === inMano) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (typeof window.refreshInspectorContext === "function") window.refreshInspectorContext();
+          _redraw(true);
         }
-      });
+      }, true);
+    }
+
+    // Il perimetro compare (o sparisce) appena si accende (o si spegne) uno
+    // strumento, senza aspettare che il mouse arrivi sul foglio.
+    ["freehandBtn", "eraserBtn", "watercolorBtn", "stampBtn", "selectToolBtn"].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b && !b.__ftHook) {
+        b.__ftHook = true;
+        b.addEventListener("click", () => {
+          // a disegno finito: due fotogrammi, dopo il render dello strumento
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!_lassoBusy() && !_isDrawingNow()) _redraw(true);
+          }));
+        });
+      }
+    });
 
     // Se renderer ha gia' un poligono caricato (impostato in applyProjectData
     // PRIMA di questo init durante l'apertura progetto), applicalo.

@@ -74,3 +74,13 @@ _old/
 # NOTA: app/data/calibration.json E' nel repo (i valori di partenza per
 # chi installa). Se "git status" lo segna come modificato NON va
 # committato: si rimette com'era con  git checkout -- app/data/calibration.json
+
+# ============================================================
+# Aggiunte del 25/12/2026
+# ============================================================
+
+# Il launcher di Mirko (schermata di avvio): resta sul PC
+launcher/
+
+# La cartella dove l'app di Claude mette le copie delle consegne
+Claude outputs/

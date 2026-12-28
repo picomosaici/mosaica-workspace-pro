@@ -96,8 +96,10 @@
       S.gl = gl;
       v.addEventListener("webglcontextlost", (e) => {
         e.preventDefault();
+        if (S.veil !== v) return; // è un velo vecchio: quello nuovo sta bene
         S.gl = null;
-        S.mode = null; // al prossimo disegno si rifà il velo (WebGL se torna, altrimenti riserva)
+        S.mode = null; // si rifà il velo (WebGL se torna, altrimenti riserva)…
+        schedule(); // …e SUBITO (guasto 61): prima restava spento finché non si toccava il disegno
       });
       return true;
     }
@@ -343,7 +345,8 @@
       console.warn("[softProof] disegno:", e);
       if (S.mode === "webgl") {
         S.mode = null;
-        S.forceCpu = true; // un errore WebGL: si passa alla riserva
+        S.forceCpu = true; // un errore WebGL: si passa alla riserva…
+        schedule(); // …subito, senza aspettare il prossimo disegno (guasto 61)
       }
       return;
     }
@@ -414,7 +417,9 @@
 
   async function setOn(v) {
     v = !!v;
-    if (v === S.on || S.busy) return S.on;
+    // Spegnere si può sempre, anche mentre si sta rifacendo la tabella per un cambio di profilo, resa o carta
+    // (guasto 62: il clic andava perso e la prova restava accesa).
+    if (v === S.on || (v && S.busy)) return S.on;
     if (!v) {
       S.on = false;
       hideVeil();
@@ -434,6 +439,7 @@
       await loadLut();
       if (!S.profiles.length) await loadProfiles(false).catch(() => {});
       S.on = true;
+      if (S.mode === "cpu" && !S.forceCpu) S.mode = null; // alla riserva per un inciampo: si riprova la scheda video
       ensureMode();
       draw();
       updateButton();

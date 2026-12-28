@@ -292,10 +292,24 @@
   }
   // Indice della forma chiusa più "in alto" (ultima disegnata) il cui corpo
   // contiene worldP, oppure -1. Itera dall'ultima alla prima (z-order).
+  // (Caccia ai bug, 24/12/2026) Una forma coi lati curvi si prende anche dalla
+  // pancia: si guarda il contorno vero, non il poligono dei soli vertici.
+  function pointInShape(worldP, sh) {
+    if (!sh.curves.some(Boolean)) return pointInPolygon(worldP, sh.vertices);
+    const pts = [];
+    let cur = null;
+    for (const c of effectiveCommands(sh.vertices, sh.curves, cornerPxArrayFor(sh))) {
+      if (c.t === "Q" && cur) {
+        for (let k = 1; k <= 12; k++) pts.push(quadAt(cur, { x: c.cx, y: c.cy }, c, k / 12));
+      } else pts.push({ x: c.x, y: c.y });
+      cur = { x: c.x, y: c.y };
+    }
+    return pointInPolygon(worldP, pts);
+  }
   function shapeAtPoint(worldP) {
     for (let k = state.shapes.length - 1; k >= 0; k--) {
       const sh = state.shapes[k];
-      if (sh.closed && sh.vertices.length >= 3 && pointInPolygon(worldP, sh.vertices)) return k;
+      if (sh.closed && sh.vertices.length >= 3 && pointInShape(worldP, sh)) return k;
     }
     return -1;
   }
@@ -1012,7 +1026,7 @@
           __ct("csb.status.editFoot", null, `➕ Nuova forma (o doppio click) · 🗑/Canc per eliminarla.`) + pall;
       } else {
         statusEl.textContent = prefix +
-          "Clicca una forma per selezionarla e spostarla/modificarla; doppio click sul vuoto (o ➕ Nuova forma) per disegnarne una." + pall;
+          __ct("csb.status.pick", null, "Clicca una forma per selezionarla e spostarla/modificarla; doppio click sul vuoto (o ➕ Nuova forma) per disegnarne una.") + pall;
       }
     }
     if (statusEl && tipMode) {
@@ -1147,6 +1161,7 @@
 
   // Area del foglio (mm²) formattata nell'unità quadrata più leggibile, in italiano.
   function formatPaperArea(wMm, hMm) {
+    const lingua = window.i18n && window.i18n.getLanguage && window.i18n.getLanguage() === "en" ? "en-GB" : "it-IT";
     const aMm2 = wMm * hMm;
     const units = [
       { u: "km²", f: 1e12 },
@@ -1158,8 +1173,8 @@
     for (const cand of units) { if (aMm2 / cand.f >= 1) { chosen = cand; break; } }
     const val = aMm2 / chosen.f;
     const txt = (val >= 1000)
-      ? Math.round(val).toLocaleString("it-IT")
-      : parseFloat(val.toPrecision(4)).toLocaleString("it-IT");
+      ? Math.round(val).toLocaleString(lingua)
+      : parseFloat(val.toPrecision(4)).toLocaleString(lingua);
     return txt + " " + chosen.u;
   }
 
@@ -1379,7 +1394,9 @@
         if (maxY + dy > ph) dy = ph - maxY;
         for (const v of sh.vertices) { v.x += dx; v.y += dy; }
         for (const c of sh.curves) { if (c) { c.x += dx; c.y += dy; } }
-        state.moveLastWorld = { x: p.x, y: p.y };
+        // si avanza solo di quanto la forma si è mossa davvero: arrivata al bordo
+        // aspetta il mouse, invece di scivolare via da sotto il puntatore
+        state.moveLastWorld = { x: state.moveLastWorld.x + dx, y: state.moveLastWorld.y + dy };
       }
       previewCanvas.style.cursor = "grabbing";
     } else if (isEditing() && state.draggingVertex !== -1) {
@@ -1510,6 +1527,10 @@
     if (!typing && (e.key === "-" || e.key === "_")) { e.preventDefault(); zoomByFactor(1 / 1.2); return; }
     if (!typing && e.key === "0") { e.preventDefault(); resetZoom(); return; }
 
+    if ((e.ctrlKey || e.metaKey) && !typing) {
+      if (String(e.key).toLowerCase() === "z") { e.preventDefault(); if (!e.shiftKey) undoLastVertex(); }
+      return;
+    }
     if (e.key === "Enter") {
       if (typing) return;
       if (isDrawing() && activeShape() && activeShape().vertices.length >= 3) { e.preventDefault(); closeShape(); }
@@ -1530,7 +1551,7 @@
       return;
     }
     if (!typing && (e.key === "n" || e.key === "N")) { e.preventDefault(); startNewShape(); return; }
-    if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
+    if (e.key === "Escape") { e.preventDefault(); chiudiChiedendo(); return; }
   }
 
   // ───────────────────── Costruzione path SVG (per Path) ─────────────────
@@ -1580,6 +1601,15 @@
         left: leftPx, top: topPx, originX: "center", originY: "center",
         fill: fill, selectable: true, hasControls: true, hasBorders: true, objectCaching: false
       });
+    }
+    // (Caccia ai bug, 24/12/2026) Fabric mette in left/top il centro del
+    // RIQUADRO della forma, mentre leftPx/topPx sono la media dei vertici: due
+    // punti diversi per tutto ciò che non è un quadrato. Più forme inserite
+    // insieme si spostavano fra loro anche di 8 mm. pathOffset è il centro del
+    // riquadro nelle coordinate dei punti: lo si aggiunge.
+    if (shape.pathOffset) {
+      shape.set({ left: leftPx + shape.pathOffset.x, top: topPx + shape.pathOffset.y });
+      shape.setCoords();
     }
     shape.__shapeType = "custom";
     shape.__shape = {
@@ -1811,6 +1841,7 @@
       // con migliaia di forme. Il file non è pensato per modifica a mano.
       const res = await window.palladianaAPI.save({ content: JSON.stringify(data) });
       if (res && res.path) {
+        segnaAlSicuro();
         if (typeof flashToast === "function") flashToast(__ct("csb.toast.palSaved", null, "💾 Progetto palladiana salvato: ") + (res.filename || ""));
       }
     } catch (e) {
@@ -1832,7 +1863,9 @@
         if (typeof flashToast === "function") flashToast(__ct("csb.toast.notPalladiana", null, "Questo non è un progetto palladiana (.mspp.json)"));
         return;
       }
+      if (!possoButtare()) return;
       const ok = deserializePalladiana(data);
+      if (ok) segnaAlSicuro();
       if (ok && typeof flashToast === "function") flashToast(__ct("csb.toast.palLoaded", null, "📂 Progetto palladiana caricato: ") + (res.filename || ""));
     } catch (e) {
       if (typeof flashToast === "function") flashToast(__ct("csb.toast.palOpenErr", null, "Errore nell'apertura del progetto palladiana"));
@@ -1845,6 +1878,9 @@
 
     modalEl = document.createElement("div");
     modalEl.id = "customShapeBuilderModal";
+    // Esc lo gestisce questo file (chiede conferma): la chiusura generale delle
+    // finestre in renderer.js lo salta, prima lo nascondeva senza chiuderlo.
+    modalEl.dataset.escSuo = "1";
     modalEl.style.cssText = `
       display: none;
       position: fixed;
@@ -2060,9 +2096,9 @@
     window.addEventListener("resize", onWindowResize);
 
     // Pulsanti
-    modalEl.querySelector("#csbCloseX").addEventListener("click", closeModal);
-    modalEl.querySelector("#csbCancel").addEventListener("click", closeModal);
-    resetBtn.addEventListener("click", resetState);
+    modalEl.querySelector("#csbCloseX").addEventListener("click", chiudiChiedendo);
+    modalEl.querySelector("#csbCancel").addEventListener("click", chiudiChiedendo);
+    resetBtn.addEventListener("click", () => { if (possoButtare()) { resetState(); segnaAlSicuro(); } });
     undoVertexBtn.addEventListener("click", undoLastVertex);
     newShapeBtn.addEventListener("click", startNewShape);
     deleteShapeBtn.addEventListener("click", deleteActiveShape);
@@ -2135,7 +2171,7 @@
     syncPaperInputs();
 
     // Click sul backdrop chiude
-    modalEl.addEventListener("click", (e) => { if (e.target === modalEl) closeModal(); });
+    modalEl.addEventListener("click", (e) => { if (e.target === modalEl) chiudiChiedendo(); });
   }
 
   // ───────────────────── Open / Close modale ─────────────────────────────
@@ -2171,6 +2207,28 @@
     return true;
   }
 
+  // (Caccia ai bug, 24/12/2026) Esc, ×, «Annulla», il bordo scuro, «Ricomincia»
+  // e «Apri palladiana» buttavano via tutto senza chiedere. Ora si chiede, ma
+  // solo se sul foglio c'è qualcosa che non è né salvato né inserito.
+  // Decisione di Mirko: «chiede conferma».
+  let impronta = "";
+  function improntaForme() {
+    return JSON.stringify(
+      state.shapes.filter((s) => s.vertices.length).map((s) => [s.vertices, s.curves, s.cornerRadii, s.fillColorHex, s.fillAlpha, s.closed])
+    );
+  }
+  function segnaAlSicuro() { impronta = improntaForme(); }
+  function possoButtare() {
+    if (!modalEl || modalEl.style.display === "none") return true;
+    const ora = improntaForme();
+    if (ora === "[]" || ora === impronta) return true;
+    const ok = window.confirm(__ct("csb.confirm.discard", null, "Le forme sul foglio non sono state salvate né inserite.\n\nVuoi buttarle via?"));
+    // la finestra di sistema si prende la tastiera: la si ridà al foglio
+    try { previewCanvas.focus({ preventScroll: true }); } catch (_) {}
+    return ok;
+  }
+  function chiudiChiedendo() { if (possoButtare()) closeModal(); }
+
   function openModalCore() {
     buildModalDOM();
     modalEl.style.display = "flex";
@@ -2181,6 +2239,7 @@
     state.selectedVertex = -1;
     resetDragHover();
     state.snappingToFirst = false;
+    segnaAlSicuro();
     syncShapeControls();
     syncModeTitle();
     // ⚠ Subito, non al fotogramma dopo: updateUI() la chiamerebbe layout()

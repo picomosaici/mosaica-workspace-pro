@@ -18,6 +18,34 @@ app.commandLine.appendSwitch("force_high_performance_gpu");
 let mainWindow;
 let isRestarting = false;
 let autosaveCloseInProgress = false; // protezione anti-rientro nel close handler
+let _closeWatchdog = null; // chiude a forza se la pagina non risponde alla chiusura
+
+// ── 🚪 SCHERMATA DI AVVIO (cantiere «Avvio Mosaica», 27/12/2026) ─────────────
+// Prima si apre app/avvio/avvio.html (la governa avvioMain.js); Mosaica si apre
+// quando lì si sceglie. Si salta con «--diretta» (il launcher di sviluppo), con
+// «Apri subito Mosaica» nelle impostazioni, e quando Mosaica si riavvia da sola.
+// «--avvio» la mostra comunque.
+let avvio = null; // la schermata di avvio, pronta dopo app.whenReady()
+let lavori = null; // il quaderno dei progetti e dei file esportati (registroLavori.js)
+let _scelta = null; // cosa aprire, scelto nella schermata di avvio: vale UNA volta
+let _dopoCrash = false; // la pagina si sta ricaricando dopo un crash: si riapre il progetto che c'era
+let _tornaAvvio = false; // la chiusura in corso deve riportare alla schermata di avvio
+let _staUscendo = false; // si sta chiudendo tutto (o Windows si spegne): niente ritorno alla schermata
+let _verificaAgg = false; // appena Mosaica è pronta, cercare gli aggiornamenti
+
+app.on("before-quit", () => { _staUscendo = true; });
+
+// Due Mosaica insieme scrivono gli stessi autosalvataggi: la seconda porta davanti la prima e si chiude.
+const PRIMA_ISTANZA = app.requestSingleInstanceLock();
+if (!PRIMA_ISTANZA) app.exit(0);
+app.on("second-instance", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.moveTop();
+    mainWindow.focus();
+  } else if (avvio) avvio.davanti();
+});
 
 // rimuove definitivamente il menu nativo
 Menu.setApplicationMenu(null);
@@ -145,10 +173,19 @@ app.on("child-process-gone", (_e, details) => {
     return;
   }
   _lastCrashReloadAt = now;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    try { mainWindow.reload(); } catch (_) {}
-  }
+  _dopoCrash = true;
+  ricaricaDopoCrash();
 });
+
+// (27/12/2026) Un attimo DOPO l'evento, mai dentro: ricaricare la pagina mentre
+// Electron sta ancora dicendo che è morta faceva cadere tutto il programma, e il
+// recupero dal crash non recuperava niente.
+function ricaricaDopoCrash() {
+  const questa = mainWindow;
+  setTimeout(() => {
+    try { if (questa && !questa.isDestroyed()) questa.reload(); } catch (_) {}
+  }, 250);
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -157,6 +194,7 @@ function createWindow() {
     fullscreen: true,
     autoHideMenuBar: true,
     menuBarVisible: false,
+    backgroundColor: "#0b1220", // lo stesso scuro della schermata di caricamento: niente lampo bianco
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -224,9 +262,8 @@ function createWindow() {
       return;
     }
     _lastCrashReloadAt = now;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      try { mainWindow.reload(); } catch (_) {}
-    }
+    _dopoCrash = true;
+    ricaricaDopoCrash();
   });
 
   // Renderer "appeso" (loop lungo): lo registriamo soltanto, senza forzare nulla.
@@ -260,11 +297,24 @@ function createWindow() {
     }
 
     // Watchdog: se per qualche motivo il renderer non risponde, forza chiusura.
-    setTimeout(() => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        try { mainWindow.destroy(); } catch (_) {}
-      }
+    // (27/12/2026) Si ferma con «Annulla chiusura» (autosave:abort-close): prima
+    // scattava lo stesso, e 30 secondi dopo Mosaica si chiudeva senza salvare.
+    const questa = mainWindow;
+    clearTimeout(_closeWatchdog);
+    _closeWatchdog = setTimeout(() => {
+      try { if (!questa.isDestroyed()) questa.destroy(); } catch (_) {}
     }, 30000);
+  });
+
+  // ── Chiusa davvero: si esce, o si torna alla schermata di avvio ───────────
+  mainWindow.on("session-end", () => { _staUscendo = true; }); // Windows si spegne
+  mainWindow.on("closed", () => {
+    clearTimeout(_closeWatchdog);
+    mainWindow = null;
+    autosaveCloseInProgress = false;
+    const torna = _tornaAvvio || (avvio && avvio.impostazioni().torna);
+    _tornaAvvio = false;
+    if (torna && avvio && !_staUscendo && !isRestarting && !pendingInstallerPath) avvio.apri();
   });
 }
 
@@ -467,6 +517,69 @@ ipcMain.handle("pentips:openFolder", async () => {
 
 const AUTO_OPEN_FILE = path.join(app.getPath("userData"), "autoOpen.json");
 
+// ── 📒 IL QUADERNO DEI LAVORI (registroLavori.js) ───────────────────────────
+// Le sessioni salvate da sole si riconoscono dal nome E dalla cartella.
+const { apri: apriRegistro, leggiProgetto } = require("./registroLavori");
+const eSessione = (p) => typeof p === "string" && SESSION_FILE_RE.test(path.basename(p)) && path.resolve(path.dirname(p)) === path.resolve(app.getPath("userData"), "projects");
+lavori = apriRegistro({ cartella: app.getPath("userData"), eSessione });
+const _foto = new Map(); // numero della richiesta → progetto da fotografare
+let _fotoN = 0;
+
+// Un progetto aperto o salvato: si segna, e si chiede alla pagina la fotografia del foglio (ponteAvvio.js).
+function segnaLavoro(p, come) {
+  lavori.usato(p);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const id = ++_fotoN;
+  _foto.set(id, p);
+  if (_foto.size > 20) _foto.delete(_foto.keys().next().value);
+  mainWindow.webContents.send("lavori:foto", { id, p: eSessione(p) ? null : p, come: autosaveCloseInProgress ? "chiudi" : come });
+}
+const segnaUscita = (tipo, p, file) => {
+  const c = lavori.corrente();
+  lavori.esportato(tipo, p, c && !c.s ? c.p : null, file);
+  if (tipo === "png" || tipo === "pdf" || tipo === "stampa") chiediCrediti(p);
+};
+
+// 📜 I crediti dei modelli 3D accanto alle esportazioni del foglio (Mano Libera, Fetta 1b, B6).
+// La pagina sa quali modelli ci sono nello sfondo fissato: il main le dà un numero, lei risponde col testo.
+const _perCrediti = new Map();
+let _creditiN = 0;
+function chiediCrediti(p) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const id = ++_creditiN;
+  _perCrediti.set(id, p);
+  if (_perCrediti.size > 20) _perCrediti.delete(_perCrediti.keys().next().value);
+  mainWindow.webContents.send("modelli:crediti", { id });
+}
+ipcMain.handle("modelli:scriviCrediti", (e, id, testo) => {
+  const p = daMosaica(e) && _perCrediti.get(id);
+  if (!p || typeof testo !== "string" || !testo.trim()) return { ok: false };
+  _perCrediti.delete(id);
+  return libreriaModelli.scriviCrediti(p, testo.slice(0, 100000), resolveLanguage());
+});
+const daMosaica = (e) => !!mainWindow && !mainWindow.isDestroyed() && e.sender === mainWindow.webContents;
+
+ipcMain.on("lavori:foto", (e, r) => {
+  const p = daMosaica(e) && r && _foto.get(r.id);
+  if (!p) return;
+  _foto.delete(r.id);
+  lavori.fotografato(p, r);
+});
+ipcMain.on("lavori:nuovo", (e) => {
+  if (daMosaica(e)) lavori.nessuno();
+});
+ipcMain.handle("lavori:pronta", (e) => {
+  const v = daMosaica(e) && _verificaAgg;
+  _verificaAgg = false;
+  return { verifica: !!v };
+});
+ipcMain.handle("lavori:tornaAvvio", (e) => {
+  if (!daMosaica(e) || !avvio || autosaveCloseInProgress) return false;
+  _tornaAvvio = true;
+  mainWindow.close(); // la chiusura di sempre: salva, conta e chiude
+  return true;
+});
+
 ipcMain.handle("projects:list", async () => {
   const dir = getProjectsDir();
   const files = fs.readdirSync(dir).filter((f) => /\.msp\.json$/i.test(f));
@@ -474,15 +587,37 @@ ipcMain.handle("projects:list", async () => {
 });
 
 ipcMain.handle("projects:save", async (_, meta) => {
+  // (Caccia ai bug, 24/12/2026) Si propongono nome e cartella del progetto aperto
+  // (decisione di Mirko); per uno nuovo resta «progetto».
+  const suo = meta && typeof meta.path === "string" && fs.existsSync(path.dirname(meta.path)) ? meta.path : null;
   const { canceled, filePath } = await dialog.showSaveDialog({
-    defaultPath: "progetto.msp.json",
+    defaultPath: suo || "progetto.msp.json",
     filters: [{ name: "Mosaica Project", extensions: ["msp.json"] }]
   });
   if (canceled || !filePath) return { canceled: true };
 
   let finalPath = filePath.endsWith(".msp.json") ? filePath : filePath + ".msp.json";
-  fs.writeFileSync(finalPath, meta.content, "utf8");
+  // Come l'autosalvataggio: prima un file a parte, poi lo scambio. Un disco pieno
+  // o una chiusura a metà non lasciano un progetto troncato al posto di quello buono.
+  try {
+    atomicWriteFile(finalPath, meta.content, true);
+  } catch (e) {
+    try { fs.unlinkSync(finalPath + ".tmp"); } catch (_) {}
+    return { error: _perche(e) };
+  }
+  segnaLavoro(finalPath, "salva");
   return { path: finalPath, filename: path.basename(finalPath) };
+});
+
+// Rilegge il progetto che Mosaica stessa ha appena salvato prima di ricaricarsi
+// (cambio di lingua). Solo file .msp.json.
+ipcMain.handle("projects:readForResume", async (_, full) => {
+  try {
+    if (typeof full !== "string" || !/\.msp\.json$/i.test(full)) return null;
+    return { filename: path.basename(full), content: fs.readFileSync(full, "utf8"), path: full };
+  } catch (_) {
+    return null;
+  }
 });
 
 ipcMain.handle("projects:openDialog", async () => {
@@ -496,6 +631,7 @@ ipcMain.handle("projects:openDialog", async () => {
   const full = filePaths[0];
   const filename = path.basename(full);
   const content = fs.readFileSync(full, "utf8");
+  if (leggiProgetto(full).ok) segnaLavoro(full, "apri");
   return { filename, content, path: full };
 });
 
@@ -549,6 +685,31 @@ ipcMain.handle("projects:setAutoOpen", async (_, fullPathOrNull) => {
 });
 
 ipcMain.handle("projects:tryAutoOpen", async () => {
+  // Quello scelto nella schermata di avvio, una volta sola. `copia`: si apre senza
+  // percorso, così un autosalvataggio o una copia .bak non si sovrascrivono mai.
+  const scelta = _scelta;
+  const crash = _dopoCrash;
+  _scelta = null;
+  _dopoCrash = false;
+  if (scelta) {
+    if (!scelta.path) return null; // «Nuovo mosaico»
+    try {
+      const content = fs.readFileSync(scelta.path, "utf8");
+      if (scelta.copia) lavori.nessuno();
+      else segnaLavoro(scelta.path, "apri");
+      return { filename: scelta.nome || path.basename(scelta.path), content, path: scelta.copia ? null : scelta.path };
+    } catch (e) {
+      console.error("[avvio] progetto scelto non letto:", e.message);
+      return null;
+    }
+  }
+  // Dopo un crash si riprende il progetto che era aperto, non quello dell'apertura automatica
+  const prima = crash && lavori.corrente();
+  if (prima && fs.existsSync(prima.p)) {
+    try {
+      return { filename: path.basename(prima.p), content: fs.readFileSync(prima.p, "utf8"), path: prima.s ? null : prima.p };
+    } catch (_) {}
+  }
   if (!fs.existsSync(AUTO_OPEN_FILE)) return null;
   try {
     const data = JSON.parse(fs.readFileSync(AUTO_OPEN_FILE, "utf8"));
@@ -556,6 +717,7 @@ ipcMain.handle("projects:tryAutoOpen", async () => {
     if (!projectPath || !fs.existsSync(projectPath)) return null;
 
     const content = fs.readFileSync(projectPath, "utf8");
+    segnaLavoro(projectPath, "apri");
     return { filename: path.basename(projectPath), content, path: projectPath };
   } catch {
     return null;
@@ -689,6 +851,7 @@ ipcMain.handle("autosave:writeToPath", async (_, payload) => {
       return { error: "Cartella non più disponibile: " + dir };
     }
     atomicWriteFile(payload.path, payload.content, /* makeBackups */ true);
+    segnaLavoro(payload.path, "auto");
     return { path: payload.path, filename: path.basename(payload.path) };
   } catch (e) {
     // Pulizia best-effort del temporaneo se il rename non è andato a buon fine.
@@ -708,6 +871,7 @@ ipcMain.handle("autosave:writeSession", async (_, payload) => {
     // I file di sessione hanno già la rotazione dei 10 più recenti come backup:
     // qui basta la scrittura atomica (niente .bak per non moltiplicare i file).
     atomicWriteFile(full, payload.content, /* makeBackups */ false);
+    segnaLavoro(full, "auto");
     return { path: full, filename };
   } catch (e) {
     return { error: e.message };
@@ -759,14 +923,28 @@ ipcMain.handle("autosave:confirm-close", () => {
 
 ipcMain.handle("autosave:abort-close", () => {
   // L'utente ha annullato la chiusura: rimettiamo il flag a false
-  // così il prossimo close (X / Alt+F4) ripartirà da capo.
+  // così il prossimo close (X / Alt+F4) ripartirà da capo. E si ferma il
+  // watchdog, o fra 30 secondi la finestra si chiuderebbe da sola.
+  clearTimeout(_closeWatchdog);
   autosaveCloseInProgress = false;
+  _tornaAvvio = false;
+  _staUscendo = false;
   return { aborted: true };
 });
 
 /* ===============================
    📄 EXPORT PDF
 ================================ */
+// Il motivo di una scrittura fallita, in due parole.
+function _perche(err) {
+  const c = err && err.code;
+  const en = resolveLanguage() === "en";
+  if (c === "EBUSY" || c === "EPERM" || c === "EACCES")
+    return en ? "the file is open in another program or the folder is protected" : "il file è aperto in un altro programma o la cartella è protetta";
+  if (c === "ENOSPC") return en ? "the disk is full" : "il disco è pieno";
+  return (err && err.message) || String(err);
+}
+
 ipcMain.handle("export-pdf-image", async (_, payload) => {
   // Retrocompatibilità: accetta sia stringa (vecchio formato) sia oggetto
   const imgData = typeof payload === "string" ? payload : payload?.imgData;
@@ -798,8 +976,21 @@ ipcMain.handle("export-pdf-image", async (_, payload) => {
   // fit copre l'intera pagina A4 mantenendo proporzioni (canvas è già A4 reale)
   doc.image(buffer, 0, 0, { fit: [pageW, pageH] });
 
+  // (Caccia ai bug, 24/12/2026) Se il PDF è aperto in un altro programma, Windows
+  // non lo lascia riscrivere: l'errore non lo ascoltava nessuno e usciva la
+  // finestra grigia «A JavaScript error occurred in the main process».
+  const finito = new Promise((ok, no) => {
+    stream.on("finish", ok);
+    stream.on("error", no);
+  });
   doc.end();
-  await new Promise((r) => stream.on("finish", r));
+  try {
+    await finito;
+  } catch (err) {
+    console.error("[pdf] errore di scrittura:", err);
+    return { error: _perche(err) };
+  }
+  segnaUscita("pdf", filePath);
   return filePath;
 });
 
@@ -828,6 +1019,7 @@ ipcMain.handle("export-full-png", async (_, dataURL) => {
   }
 
   fs.writeFileSync(filePath, out);
+  segnaUscita("png", filePath);
   return filePath;
 });
 
@@ -845,6 +1037,7 @@ ipcMain.handle("export-shapes-svg", async (_, svgContent) => {
   if (canceled || !filePath) return null;
 
   fs.writeFileSync(filePath, svgContent, "utf8");
+  segnaUscita("svg", filePath);
   return filePath;
 });
 
@@ -873,6 +1066,37 @@ let _tileSheetLastDir = null;
 
 function _tileSheetNameOk(n) {
   return typeof n === "string" && TILE_SHEET_NAME_RE.test(n) && !n.includes("..") && path.basename(n) === n;
+}
+
+// Gli SVG di una tavola di questo progetto che non sono fra quelli da scrivere.
+// Si guarda DENTRO il file (le matrici si chiamano «griglia_…»): un SVG
+// dell'utente con un nome simile non c'entra. E dopo il nome del progetto deve
+// esserci una famiglia di colore: «fiore» non accusa i file di «fiore_rosso».
+function _tileSheetStale(dir, base, famiglie, suffisso, names) {
+  if (!base || !famiglie.length) return [];
+  const nuovi = new Set(names);
+  const forma = new RegExp("^" + base + "_(" + famiglie.join("|") + ")(_[0-9]+){0,2}(_" + suffisso + ")?(-[0-9]+)?\\.svg$");
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isFile() && forma.test(d.name) && !nuovi.has(d.name))
+      .map((d) => d.name)
+      .filter((n) => {
+        let fd = null;
+        try {
+          fd = fs.openSync(path.join(dir, n), "r");
+          const b = Buffer.alloc(2048);
+          const k = fs.readSync(fd, b, 0, b.length, 0);
+          return b.toString("utf8", 0, k).includes('<g id="griglia_');
+        } catch (_) {
+          return false;
+        } finally {
+          if (fd !== null) fs.closeSync(fd);
+        }
+      })
+      .sort();
+  } catch (_) {
+    return [];
+  }
 }
 
 async function _writeTileSheetPdf(filePath, pdf) {
@@ -920,6 +1144,10 @@ ipcMain.handle("export-tile-sheet", async (_, payload) => {
     names.push(pdf.name);
   }
   if (new Set(names).size !== names.length) return { ok: false, error: "nomi di file duplicati" };
+  const soloSlug = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9_]{0,80}$/.test(s);
+  const base = soloSlug(payload.base) ? payload.base : "";
+  const famiglie = Array.isArray(payload.famiglie) ? payload.famiglie.filter(soloSlug).slice(0, 60) : [];
+  const suffisso = soloSlug(payload.suffisso) ? payload.suffisso : "linguette";
 
   // ── La cartella, una volta sola
   const options = {
@@ -941,6 +1169,10 @@ ipcMain.handle("export-tile-sheet", async (_, payload) => {
       return false;
     }
   });
+  // (26/12/2026) I fogli di una tavola precedente dello STESSO progetto che in
+  // questa non ci sono più (un colore tolto, un foglio in meno): non si
+  // toccano, ma si dice, o finiscono sotto il laser.
+  const stale = _tileSheetStale(dir, base, famiglie, suffisso, names);
   if (existing.length) {
     const box = {
       type: "question",
@@ -949,28 +1181,40 @@ ipcMain.handle("export-tile-sheet", async (_, payload) => {
       cancelId: 1,
       title: testi.title || "Tavola delle tessere",
       message: String(testi.overwriteQuestion || "Nella cartella ci sono già {n} file con lo stesso nome. Vuoi sovrascriverli?").replace("{n}", String(existing.length)),
-      detail: existing.slice(0, 12).join("\n") + (existing.length > 12 ? "\n…" : "")
+      detail:
+        existing.slice(0, 12).join("\n") +
+        (existing.length > 12 ? "\n…" : "") +
+        (stale.length
+          ? "\n\n" +
+            String(testi.staleDetail || "Restano anche {n} SVG di una tavola precedente che in questa non ci sono più:").replace("{n}", String(stale.length)) +
+            "\n" + stale.slice(0, 8).join("\n") + (stale.length > 8 ? "\n…" : "")
+          : "")
     };
     const r = hasWin ? await dialog.showMessageBox(mainWindow, box) : await dialog.showMessageBox(box);
     if (r.response !== 0) return null;
   }
 
-  // ── Scrittura
+  // ── Scrittura: ogni file per conto suo. Uno aperto altrove (la distinta in
+  // Excel, il PDF in Acrobat) su Windows non si può riscrivere: prima fermava
+  // tutto, e accanto agli SVG nuovi restava il PDF vecchio.
   const written = [];
-  try {
-    for (const f of files) {
-      fs.writeFileSync(path.join(dir, f.name), f.content, "utf8");
-      written.push(f.name);
+  const failed = [];
+  let primoErrore = null;
+  const prova = async (nome, scrivi) => {
+    try {
+      await scrivi();
+      written.push(nome);
+    } catch (err) {
+      console.error("[tileSheet] errore di scrittura:", nome, err);
+      failed.push(nome);
+      primoErrore = primoErrore || err;
     }
-    if (pdf) {
-      await _writeTileSheetPdf(path.join(dir, pdf.name), pdf);
-      written.push(pdf.name);
-    }
-  } catch (err) {
-    console.error("[tileSheet] errore di scrittura:", err);
-    return { ok: false, error: err.message || String(err), dir, written };
-  }
-  return { ok: true, dir, written };
+  };
+  for (const f of files) await prova(f.name, () => fs.writeFileSync(path.join(dir, f.name), f.content, "utf8"));
+  if (pdf) await prova(pdf.name, () => _writeTileSheetPdf(path.join(dir, pdf.name), pdf));
+  if (written.length) segnaUscita("tavola", dir, written);
+  if (failed.length) return { ok: false, error: primoErrore.message || String(primoErrore), dir, written, failed, stale };
+  return { ok: true, dir, written, stale };
 });
 
 /* ===============================
@@ -979,6 +1223,7 @@ ipcMain.handle("export-tile-sheet", async (_, payload) => {
 ipcMain.handle("export-freehand", async (_, payload) => {
   const { type, files } = payload; // files = [{filename, content}]
   if (!files || files.length === 0) return false;
+  let saved = 0;
 
   for (let f of files) {
     const filters =
@@ -999,11 +1244,14 @@ ipcMain.handle("export-freehand", async (_, payload) => {
         const buffer = Buffer.from(f.content, "base64");
         fs.writeFileSync(filePath, buffer);
       }
+      segnaUscita("linee", filePath);
+      saved++;
     } catch (err) {
       console.error("Errore salvataggio freehand:", err);
+      return { saved, error: _perche(err) };
     }
   }
-  return true;
+  return saved ? { saved } : false;
 });
 
 /* ===============================
@@ -1049,6 +1297,7 @@ if (colorEngine) {
       app,
       dialog,
       getMainWindow: () => mainWindow,
+      onSaved: (p) => segnaUscita("stampa", p),
       appendLog
     });
   } catch (e) {
@@ -1058,11 +1307,85 @@ if (colorEngine) {
 }
 
 /* ===============================
+   🧊 LIBRERIA DEI MODELLI 3D (cantiere «Mano Libera», Fetta 1)
+   ------------------------------------------------------------
+   I modelli importati nella Scena stanno in userData/modelli/<id>/
+   (il modello, i suoi file collegati, scheda.json con la licenza).
+   Canali «modelli:*», API «modelliAPI» nel preload. Tutto in
+   libreriaModelli.js. Il renderer carica il modello da file://.
+   ⚠ File del processo principale: dopo averlo installato bisogna
+   RIAVVIARE Mosaica, non basta ricaricare la finestra.
+================================ */
+const libreriaModelli = require("./libreriaModelli");
+function getModelliDir() {
+  return getUserDataSubdir("modelli");
+}
+function _modelliErrore(e) {
+  return { errore: (e && e.codice) || "errore", testo: (e && e.message) || String(e) };
+}
+// I modelli che arrivano con Mosaica (app/modelliBase, sola lettura), dopo quelli della persona
+function modelliDiBase() {
+  try {
+    return libreriaModelli.listaBase(path.join(__dirname, "modelliBase"), resolveLanguage());
+  } catch (_) {
+    return [];
+  }
+}
+ipcMain.handle("modelli:list", async () => {
+  try {
+    return libreriaModelli.lista(getModelliDir()).concat(modelliDiBase());
+  } catch (e) {
+    return modelliDiBase();
+  }
+});
+ipcMain.handle("modelli:importDialog", async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    properties: ["openFile", "multiSelections"],
+    filters: [
+      { name: "Modelli 3D", extensions: ["glb", "gltf", "fbx", "obj", "stl", "zip"] },
+      { name: "glTF", extensions: ["glb", "gltf"] },
+      { name: "ZIP (Sketchfab, Poly Haven…)", extensions: ["zip"] }
+    ]
+  });
+  if (canceled || !filePaths || !filePaths.length) return { schede: [], errori: [] };
+  const schede = [], errori = [];
+  for (const f of filePaths) {
+    try {
+      schede.push(libreriaModelli.importa(f, getModelliDir()));
+    } catch (e) {
+      errori.push(Object.assign({ file: path.basename(f) }, _modelliErrore(e)));
+    }
+  }
+  return { schede, errori };
+});
+ipcMain.handle("modelli:setLicenza", async (_, id, licenza) => {
+  try {
+    return libreriaModelli.aggiornaLicenza(getModelliDir(), id, licenza);
+  } catch (e) {
+    return _modelliErrore(e);
+  }
+});
+ipcMain.handle("modelli:delete", async (_, id) => {
+  try {
+    return libreriaModelli.elimina(getModelliDir(), id);
+  } catch (e) {
+    return false;
+  }
+});
+ipcMain.handle("modelli:openFolder", async () => {
+  try {
+    await shell.openPath(getModelliDir());
+  } catch (_) {}
+  return true;
+});
+
+/* ===============================
    🔄 RESTART APP (CTRL + R)
 ================================ */
 ipcMain.handle("app:restart", () => {
   isRestarting = true;
-  app.relaunch();
+  // riparte dritta in Mosaica, senza la schermata di avvio
+  app.relaunch({ args: process.argv.slice(1).filter((a) => !/^--(avvio|diretta)$/.test(a)).concat("--diretta") });
   app.quit();
 });
 
@@ -1280,7 +1603,8 @@ ipcMain.handle("papertexture:get", async () => {
    (compreso undefined / "it" / lingue non ancora tradotte) →
    Guida_utente.html (italiano, fallback sicuro).
 ================================ */
-ipcMain.handle("open-guide", async (_event, lang) => {
+ipcMain.handle("open-guide", (_event, lang) => apriGuida(lang));
+async function apriGuida(lang) {
   // Scelta del file in base alla lingua. Normalizziamo a minuscolo
   // per accettare sia "en" che "EN", "en-US" ecc. Default = IT.
   const langLower = typeof lang === "string" ? lang.toLowerCase() : "it";
@@ -1321,7 +1645,7 @@ ipcMain.handle("open-guide", async (_event, lang) => {
   const fileUrl = `file://${guidePath.replace(/\\/g, "/")}`;
   await shell.openExternal(fileUrl);
   return { success: true };
-});
+}
 
 /* ===============================
    🖊️ WACOM TABLET — Rilevazione + apertura app preferenze
@@ -1606,7 +1930,8 @@ ipcMain.handle("language:getLanguage", async () => {
   return resolveLanguage();
 });
 
-ipcMain.handle("language:setLanguage", async (_, lang) => {
+ipcMain.handle("language:setLanguage", async (_, lang) => cambiaLingua(lang));
+function cambiaLingua(lang) {
   if (!SUPPORTED_LANGS.includes(lang)) {
     return { success: false, error: "Lingua non supportata" };
   }
@@ -1616,7 +1941,7 @@ ipcMain.handle("language:setLanguage", async (_, lang) => {
   } catch (e) {
     return { success: false, error: e.message };
   }
-});
+}
 
 ipcMain.handle("language:getAvailableLanguages", async () => {
   return SUPPORTED_LANGS.slice();
@@ -1627,6 +1952,8 @@ ipcMain.handle("language:getAvailableLanguages", async () => {
    ------------------------------------------------------------
    • update:get-platform-info  → versione locale + piattaforma + isPackaged
    • update:fetch-latest       → JSON dell'ultima release da GitHub API
+   • update:find-ready         → l'installer di quella release è già sul disco, verificato?
+   • update:clear-downloads    → toglie gli installer che non servono più
    • update:download-asset     → scarica l'installer (.exe) con progress IPC
    • update:cancel-download    → annulla il download in corso
    • update:install-and-quit   → spawn detached + close finestra (autosave OK)
@@ -1644,6 +1971,8 @@ let activeDownloadRequest = null;     // riferimento alla net.request in corso
 let activeDownloadStream = null;      // write stream del file in corso
 let activeDownloadPath = null;        // path dell'installer parziale
 let pendingInstallerPath = null;      // installer da lanciare al quit
+let readyInstaller = null;            // { path, digest } dell'ultimo installer verificato: si lancia SOLO quello
+let downloadBusy = false;             // un download alla volta
 let downloadCancelled = false;        // flag annullamento (interrompe i retry)
 
 // Attesa interrompibile (per il backoff tra un tentativo e l'altro):
@@ -1710,7 +2039,8 @@ ipcMain.handle("update:set-settings", (_e, settings) => {
   }
 });
 
-ipcMain.handle("update:fetch-latest", (_e, owner, repo) => {
+ipcMain.handle("update:fetch-latest", (_e, owner, repo) => ultimaRelease(owner, repo));
+function ultimaRelease(owner, repo) {
   return new Promise((resolve, reject) => {
     if (!owner || !repo || !/^[a-zA-Z0-9._-]+$/.test(owner) || !/^[a-zA-Z0-9._-]+$/.test(repo)) {
       security.logSecurityEvent("warn", "fetch_latest_bad_args", { owner, repo });
@@ -1738,8 +2068,13 @@ ipcMain.handle("update:fetch-latest", (_e, owner, repo) => {
     }, 15000);
 
     req.on("response", (response) => {
-      let chunks = "";
-      response.on("data", (chunk) => { chunks += chunk.toString("utf8"); });
+      // I pezzi si uniscono da byte e si leggono alla fine: un'emoji o una «è» a cavallo di due pezzi si rompeva
+      const parts = [];
+      let bytes = 0;
+      response.on("data", (chunk) => {
+        bytes += chunk.length;
+        if (bytes <= 2 * 1024 * 1024) parts.push(chunk);
+      });
       response.on("end", () => {
         clearTimeout(timeoutId);
         if (response.statusCode !== 200) {
@@ -1747,12 +2082,12 @@ ipcMain.handle("update:fetch-latest", (_e, owner, repo) => {
           return reject(new Error(`GitHub API HTTP ${response.statusCode}`));
         }
         // Limite difensivo sulla dimensione della risposta JSON
-        if (chunks.length > 2 * 1024 * 1024) {
-          security.logSecurityEvent("warn", "fetch_latest_response_too_big", { bytes: chunks.length });
+        if (bytes > 2 * 1024 * 1024) {
+          security.logSecurityEvent("warn", "fetch_latest_response_too_big", { bytes });
           return reject(new Error("Risposta GitHub troppo grande"));
         }
         try {
-          resolve(JSON.parse(chunks));
+          resolve(JSON.parse(Buffer.concat(parts).toString("utf8")));
         } catch (e) {
           security.logSecurityEvent("warn", "fetch_latest_parse_error", { message: e.message });
           reject(new Error("Risposta GitHub non valida: " + e.message));
@@ -1763,19 +2098,60 @@ ipcMain.handle("update:fetch-latest", (_e, owner, repo) => {
     req.on("error", (err) => { clearTimeout(timeoutId); reject(err); });
     req.end();
   });
+}
+
+// L'installer di questa release è già stato scaricato (es. «Installa più tardi»)? Vale solo con l'impronta di GitHub.
+ipcMain.handle("update:find-ready", async (_e, args) => {
+  const { filename, expectedSize, expectedDigest } = args || {};
+  if (downloadBusy || !security.validateInstallerFilename(filename) || !/^sha256:[a-f0-9]{64}$/i.test(String(expectedDigest || ""))) return { ok: false };
+  const p = path.join(_getUpdatesDir(), filename);
+  if (!fs.existsSync(p)) return { ok: false };
+  const v = await security.verifyDownloadedAsset(p, { digest: expectedDigest, size: expectedSize || 0 });
+  if (!v.ok) return { ok: false };
+  readyInstaller = { path: p, digest: v.actualDigest };
+  return { ok: true, path: p };
+});
+
+// Mosaica è aggiornata: gli installer scaricati (oltre 100 MB l'uno) non servono più.
+ipcMain.handle("update:clear-downloads", () => {
+  if (downloadBusy || pendingInstallerPath) return { ok: false };
+  readyInstaller = null;
+  try {
+    const dir = _getUpdatesDir();
+    for (const f of fs.readdirSync(dir)) {
+      if (/\.(exe|part)$/i.test(f)) try { fs.unlinkSync(path.join(dir, f)); } catch (_) {}
+    }
+  } catch (_) {}
+  return { ok: true };
 });
 
 ipcMain.handle("update:download-asset", async (event, args) => {
+  if (downloadBusy) return { ok: false, code: "busy", error: "Un download è già in corso" };
+  downloadBusy = true;
+  try {
+    let res = await _downloadAsset(event, args);
+    // Il pezzo ripreso era di un altro file con lo stesso nome: si butta e si riparte da capo, una volta sola
+    if (!res.ok && res.code === "verify" && res.resumed && !downloadCancelled) res = await _downloadAsset(event, args);
+    return res;
+  } catch (e) {
+    return { ok: false, code: "disk", error: (e && e.message) || "Download fallito" };
+  } finally {
+    downloadBusy = false;
+  }
+});
+
+// Ogni esito negativo ha un `code`: il testo per l'utente, nella sua lingua, lo mette updateChecker.js.
+async function _downloadAsset(event, args) {
   const { url, filename, expectedSize, expectedDigest } = args || {};
 
   // ── Validazioni iniziali (allowlist URL + nome file)
   if (!url || !security.isGithubUrl(url)) {
     security.logSecurityEvent("error", "download_url_rejected", { url });
-    return { ok: false, error: "URL non consentito (deve essere su github.com)" };
+    return { ok: false, code: "source", error: "URL non consentito (deve essere su github.com)" };
   }
   if (!security.validateInstallerFilename(filename)) {
     security.logSecurityEvent("error", "download_filename_rejected", { filename });
-    return { ok: false, error: "Nome file installer non valido" };
+    return { ok: false, code: "source", error: "Nome file installer non valido" };
   }
 
   const dir = _getUpdatesDir();
@@ -1805,6 +2181,9 @@ ipcMain.handle("update:download-asset", async (event, args) => {
   const BASE_BACKOFF_MS = 1500;      // attesa iniziale fra un tentativo e l'altro
   const MAX_BACKOFF_MS = 15000;      // tetto massimo dell'attesa
 
+  readyInstaller = null;
+  const resumed = partSize() > 0;    // si riprende un pezzo lasciato da prima
+
   // total = dimensione totale attesa del file (se nota a priori)
   let total = (typeof expectedSize === "number" && expectedSize > 0) ? expectedSize : 0;
 
@@ -1813,7 +2192,12 @@ ipcMain.handle("update:download-asset", async (event, args) => {
     try { return fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : 0; } catch (_) { return 0; }
   }
 
+  let lastSent = 0;
   function sendProgress(downloaded, status, attempt) {
+    // ogni pezzo di rete vale un messaggio: ne bastano dieci al secondo (e sempre l'ultimo)
+    const now = Date.now();
+    if (status === "downloading" && now - lastSent < 100 && !(total > 0 && downloaded >= total)) return;
+    lastSent = now;
     try {
       event.sender.send("update:download-progress", {
         downloaded,
@@ -1841,6 +2225,21 @@ ipcMain.handle("update:download-asset", async (event, args) => {
       // Apertura file: append se stiamo riprendendo, sovrascrittura se da zero.
       const stream = fs.createWriteStream(tmpPath, { flags: startByte > 0 ? "a" : "w" });
       activeDownloadStream = stream;
+
+      // Disco pieno, cartella bloccata: senza ascoltarlo, Electron mostra la sua finestra d'errore
+      stream.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        activeDownloadRequest = null;
+        activeDownloadStream = null;
+        try { req.abort(); } catch (_) {}
+        security.logSecurityEvent("error", "download_write_failed", { message: err && err.message });
+        const e = new Error((err && err.message) || "Scrittura fallita");
+        e.code = "disk";
+        e.retryable = false;
+        reject(e);
+      });
 
       const req = net.request({ method: "GET", url, redirect: "manual" });
       req.setHeader("User-Agent", "Mosaica-Workspace-Pro-Updater");
@@ -1889,6 +2288,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
         activeDownloadStream = null;
         activeDownloadPath = null;
         const e = new Error("Redirect bloccato verso host esterno: " + badUrl);
+        e.code = "source";
         e.retryable = false;   // problema di sicurezza: non si ritenta
         reject(e);
       });
@@ -1919,6 +2319,8 @@ ipcMain.handle("update:download-asset", async (event, args) => {
           activeDownloadStream = null;
           security.logSecurityEvent("warn", "download_http_error", { status: sc, url });
           const e = new Error(`HTTP ${sc}`);
+          e.code = "http";
+          e.status = sc;
           // 5xx / 429 / 408 sono temporanei → si ritenta. 4xx no.
           e.retryable = (sc >= 500 || sc === 429 || sc === 408);
           return reject(e);
@@ -1951,6 +2353,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
           security.logSecurityEvent("error", "download_size_cap_exceeded", { total });
           try { req.abort(); } catch (_) {}
           const e = new Error("Dimensione installer oltre il limite di sicurezza");
+          e.code = "verify";
           e.retryable = false;
           return reject(e);
         }
@@ -1967,9 +2370,17 @@ ipcMain.handle("update:download-asset", async (event, args) => {
           downloaded += chunk.length;
           // Difesa runtime: se superiamo il cap durante lo scaricamento, stop.
           if (downloaded > security.MAX_INSTALLER_SIZE_BYTES) {
+            settled = true;
+            clearTimers();
             security.logSecurityEvent("error", "download_size_cap_runtime", { downloaded });
             try { req.abort(); } catch (_) {}
-            return;
+            try { stream.close(); } catch (_) {}
+            activeDownloadRequest = null;
+            activeDownloadStream = null;
+            const e = new Error("Dimensione installer oltre il limite di sicurezza");
+            e.code = "verify";
+            e.retryable = false; // riprovare darebbe lo stesso file
+            return reject(e);
           }
           try { stream.write(chunk); } catch (_) {}
           armStall();
@@ -1979,11 +2390,18 @@ ipcMain.handle("update:download-asset", async (event, args) => {
         response.on("end", () => {
           clearTimers();
           if (settled) return;
-          settled = true;
-          stream.end();
-          stream.on("finish", () => {
+          // `settled` si alza quando il file è chiuso davvero: l'ultimo pezzo può ancora trovare il disco pieno
+          stream.end((err) => {
+            if (settled || err) return; // l'errore di scrittura lo raccoglie stream.on("error")
+            settled = true;
             activeDownloadRequest = null;
             activeDownloadStream = null;
+            // chiuso in anticipo dal server: manca un pezzo, si riprende (prima si buttava tutto)
+            if (total > 0 && partSize() < total) {
+              const e = new Error("Download incompleto");
+              e.retryable = true;
+              return reject(e);
+            }
             resolve({ done: true });
           });
         });
@@ -2042,6 +2460,14 @@ ipcMain.handle("update:download-asset", async (event, args) => {
   }
 
   // ── Loop dei tentativi con backoff crescente ──────────────
+  // Se è mancata la rete, il pezzo scaricato resta: «Riprova» (anche domani) riparte da lì. Per ogni altro guasto si toglie.
+  const fallito = (e) => {
+    if (!e || !e.retryable) try { fs.unlinkSync(tmpPath); } catch (_) {}
+    activeDownloadRequest = null;
+    activeDownloadStream = null;
+    activeDownloadPath = null;
+    return { ok: false, code: (e && e.code) || "network", status: e && e.status, error: (e && e.message) || "Download fallito" };
+  };
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (downloadCancelled) {
@@ -2067,13 +2493,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
       }
 
       // Errore non ritentabile o tentativi esauriti → falliamo.
-      if (!e || !e.retryable || attempt >= MAX_ATTEMPTS) {
-        try { fs.unlinkSync(tmpPath); } catch (_) {}
-        activeDownloadRequest = null;
-        activeDownloadStream = null;
-        activeDownloadPath = null;
-        return { ok: false, error: (e && e.message) || "Download fallito" };
-      }
+      if (!e || !e.retryable || attempt >= MAX_ATTEMPTS) return fallito(e);
 
       // Altrimenti: attesa con backoff e ripresa dal punto raggiunto.
       const backoff = Math.min(MAX_BACKOFF_MS, Math.round(BASE_BACKOFF_MS * Math.pow(1.7, attempt - 1)));
@@ -2091,11 +2511,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
     }
   }
 
-  if (lastErr) {
-    try { fs.unlinkSync(tmpPath); } catch (_) {}
-    activeDownloadPath = null;
-    return { ok: false, error: lastErr.message || "Download fallito" };
-  }
+  if (lastErr) return fallito(lastErr);
 
   // ── VERIFICA INTEGRITÀ prima di esporre il file ───────────
   const verify = await security.verifyDownloadedAsset(tmpPath, {
@@ -2115,7 +2531,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
       expectedDigest: verify.expectedDigest,
       size: verify.size
     });
-    return { ok: false, error: "Verifica integrità fallita: " + verify.reason };
+    return { ok: false, code: "verify", resumed, error: "Verifica integrità fallita: " + verify.reason };
   }
 
   // Verifica OK: rinomina .part → .exe (commit atomico).
@@ -2127,12 +2543,14 @@ ipcMain.handle("update:download-asset", async (event, args) => {
     activeDownloadStream = null;
     activeDownloadPath = null;
     security.logSecurityEvent("error", "download_rename_failed", { message: e.message });
-    return { ok: false, error: "Impossibile finalizzare il file: " + e.message };
+    return { ok: false, code: "disk", error: "Impossibile finalizzare il file: " + e.message };
   }
 
   activeDownloadRequest = null;
   activeDownloadStream = null;
   activeDownloadPath = null;
+
+  readyInstaller = { path: destPath, digest: verify.actualDigest };
 
   security.logSecurityEvent("info", "download_verified", {
     file: filename,
@@ -2148,7 +2566,7 @@ ipcMain.handle("update:download-asset", async (event, args) => {
     verified: true,
     digest: verify.actualDigest
   };
-});
+}
 
 ipcMain.handle("update:cancel-download", () => {
   // Alziamo il flag PRIMA dell'abort: così il loop dei tentativi non riprende
@@ -2170,14 +2588,21 @@ ipcMain.handle("update:install-and-quit", async (_e, installerPath) => {
     return { ok: false, error: "Installer non trovato o non valido" };
   }
 
+  // Si lancia solo l'installer che abbiamo scaricato e verificato noi, non un .exe qualsiasi.
+  if (!readyInstaller || path.resolve(installerPath) !== path.resolve(readyInstaller.path)) {
+    security.logSecurityEvent("error", "install_path_not_verified", { installerPath });
+    return { ok: false, error: "Installer non trovato o non valido" };
+  }
+
   // ── 🛡️ Ri-verifica integrità just-in-time, prima di spawnare:
   // se nel frattempo qualcuno ha sostituito il file sul disco,
-  // rifiutiamo l'esecuzione.
-  const verify = await security.verifyDownloadedAsset(installerPath, {});
+  // l'impronta non è più quella dello scaricamento e rifiutiamo l'esecuzione.
+  const verify = await security.verifyDownloadedAsset(installerPath, { digest: "sha256:" + readyInstaller.digest });
   if (!verify.ok) {
     try { fs.unlinkSync(installerPath); } catch (_) {}
     security.logSecurityEvent("error", "install_preflight_verify_failed", { reason: verify.reason });
-    return { ok: false, error: "Verifica installer fallita: " + verify.reason };
+    readyInstaller = null;
+    return { ok: false, code: "verify", error: "Verifica installer fallita: " + verify.reason };
   }
 
   security.logSecurityEvent("info", "install_armed", {
@@ -2198,27 +2623,38 @@ ipcMain.handle("update:install-and-quit", async (_e, installerPath) => {
 
 // Quando l'app sta per chiudersi, se abbiamo un installer pendente, lo spawnamo
 // detached così sopravvive alla chiusura di Mosaica e parte in autonomia.
-app.on("before-quit", () => {
-  if (pendingInstallerPath) {
-    try {
-      const { spawn } = require("child_process");
-      const child = spawn(pendingInstallerPath, [], {
-        detached: true,
-        stdio: "ignore"
-      });
-      child.unref();
-      console.log("[update] installer avviato:", pendingInstallerPath);
-    } catch (e) {
-      console.error("[update] spawn installer fallito:", e);
-    }
-    pendingInstallerPath = null;
+app.on("before-quit", (event) => {
+  if (!pendingInstallerPath) return;
+  const installer = pendingInstallerPath;
+  pendingInstallerPath = null;
+  let partito = false;
+  try {
+    const { spawn } = require("child_process");
+    const child = spawn(installer, [], {
+      detached: true,
+      stdio: "ignore"
+    });
+    child.on("error", (e) => console.error("[update] spawn installer fallito:", e));
+    partito = !!child.pid;
+    child.unref();
+  } catch (e) {
+    console.error("[update] spawn installer fallito:", e);
   }
+  if (partito) {
+    console.log("[update] installer avviato:", installer);
+    return;
+  }
+  // Windows non l'ha voluto lanciare così (es. chiede i permessi): si apre come con un doppio clic, e poi si esce.
+  security.logSecurityEvent("warn", "installer_spawn_failed", { file: path.basename(installer) });
+  event.preventDefault();
+  shell.openPath(installer).catch(() => {}).finally(() => app.quit());
 });
 
 // ── 🔎 LOG INFO GPU ALL'AVVIO ────────────────────────────────────────────────
 // Registra QUALE GPU sta usando il rendering. Lo scrive sul log di sessione (così
 // vale anche per l'app installata, dove non c'è terminale) e lo stampa anche a
 // console quando si lancia da "npm start". Best-effort.
+let ultimaGpu = "";
 async function logGpuInfo() {
   try {
     const info = await app.getGPUInfo("complete");
@@ -2237,6 +2673,7 @@ async function logGpuInfo() {
     appendLog("---- GPU IN USO ----");
     appendLog(`  GL renderer : ${renderer}`);
     appendLog(`  GL vendor   : ${vendor}`);
+    ultimaGpu = aux.glRenderer || "";
     appendLog(`  GL version  : ${version}`);
     appendLog(`  GPU device  : ${device}`);
   } catch (e) {
@@ -2245,16 +2682,61 @@ async function logGpuInfo() {
   }
 }
 
+// La schermata di avvio: la finestra è di avvioMain.js, qui le si dà quello che le serve.
+function preparaAvvio() {
+  avvio = require("./avvioMain").crea({
+    app, BrowserWindow, ipcMain, dialog, shell, screen: require("electron").screen, clipboard: require("electron").clipboard,
+    lavori, eSessione, nativeImage: require("electron").nativeImage,
+    cartellaSessioni: getProjectsDir,
+    lingua: resolveLanguage,
+    cambiaLingua,
+    apriGuida,
+    gpu: () => ultimaGpu,
+    ultimaRelease: () => ultimaRelease("picomosaici", "mosaica-workspace-pro"),
+    verificaAggiornamenti: () => { _verificaAgg = true; },
+    // il progetto che si apre da solo segue il file quando lo si rinomina, e si spegne quando va nel Cestino
+    autoApertura: (da, a) => {
+      try {
+        const x = JSON.parse(fs.readFileSync(AUTO_OPEN_FILE, "utf8"));
+        if (!x.lastProject || path.resolve(x.lastProject).toLowerCase() !== path.resolve(da).toLowerCase()) return;
+        if (a) fs.writeFileSync(AUTO_OPEN_FILE, JSON.stringify({ lastProject: a }, null, 2), "utf8");
+        else fs.unlinkSync(AUTO_OPEN_FILE);
+      } catch (_) {}
+    },
+    apriMosaica: (cosa, fatto) => {
+      _scelta = cosa.path || cosa.nuovo ? cosa : null;
+      createWindow();
+      let una = false;
+      const via = () => { if (!una) { una = true; fatto(); } };
+      mainWindow.once("ready-to-show", via);
+      setTimeout(via, 8000);
+    }
+  });
+}
+
 // Esegui all’avvio
 app.whenReady().then(async () => {
   // Apri il log di sessione PER PRIMO: così se l'avvio crasha, qualcosa resta.
   writeSessionLogHeader();
   pruneSessionLogs();
-  createWindow();
+  preparaAvvio();
+  if (lavori.primaVolta) {
+    // il quaderno nasce adesso: ci si mettono i progetti già nella cartella di Mosaica e quello dell'apertura automatica
+    await lavori.cerca(getProjectsDir(), 0);
+    try {
+      const p = JSON.parse(fs.readFileSync(AUTO_OPEN_FILE, "utf8")).lastProject;
+      if (p && fs.existsSync(p)) lavori.usato(p, { t: fs.statSync(p).mtimeMs, soloElenco: true });
+    } catch (_) {}
+  }
+  const forza = process.argv.includes("--avvio");
+  if (forza || (!process.argv.includes("--diretta") && avvio.impostazioni().mostra)) avvio.apri();
+  else createWindow();
   logGpuInfo(); // best-effort, non blocca l'avvio
+  lavori.pulisci();
   await copyDefaultTextures();
 });
 
 app.on("window-all-closed", () => {
+  if (BrowserWindow.getAllWindows().length) return; // si è appena riaperta la schermata di avvio
   if (process.platform !== "darwin") app.quit();
 });

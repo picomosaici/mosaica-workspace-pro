@@ -86,25 +86,14 @@ async function copySelected() {
   // Clone all objects
   const clones = await Promise.all(objects.map((obj) => cloneFabricObject(obj)));
 
-  // Per oggetti in un ActiveSelection, left/top sono relative al centro del gruppo.
-  // Calcoliamo le coordinate assolute per ogni oggetto.
-  const activeCenter = active.getCenterPoint();
-
+  // Dentro una selezione multipla la posa di una tessera è RELATIVA al riquadro
+  // (posizione, ma anche angolo, scala e specchio): si copia quella VERA sul
+  // foglio. Prima si sommava solo il centro, e copiando una selezione girata o
+  // scalata le tessere incollate finivano sparpagliate (24/12/2026).
   clones.forEach((clone, i) => {
-    const origObj = objects[i];
-
-    // Se l'oggetto è in un ActiveSelection, le sue coordinate left/top sono relative
-    // al centro del gruppo. Convertiamole in assolute.
-    if (active.type === "activeSelection") {
-      // In ActiveSelection, left/top sono offset dal centro del gruppo
-      // Le coordinate assolute = centro_gruppo + left/top_rel
-      clone.__pasteAbsoluteX = activeCenter.x + (origObj.left || 0);
-      clone.__pasteAbsoluteY = activeCenter.y + (origObj.top || 0);
-    } else {
-      // Oggetto singolo: left/top sono già assolute
-      clone.__pasteAbsoluteX = origObj.left || 0;
-      clone.__pasteAbsoluteY = origObj.top || 0;
-    }
+    const posa = typeof window.posaSulFoglio === "function" ? window.posaSulFoglio(objects[i]) : null;
+    if (posa) Object.keys(posa).forEach((k) => (clone[k] = posa[k]));
+    clone.setCoords();
   });
 
   clipboardObjects = clones;
@@ -114,7 +103,11 @@ async function copySelected() {
   // Reset offset per incolla successivo
   clipboardOffset = { x: 25, y: 25 };
 
-  flashToast(clipboardIsMulti ? `✅ ${clones.length} oggetti copiati` : "✅ Oggetto copiato");
+  flashToast(
+    clipboardIsMulti
+      ? __kt("kbd.toast.copiedMany", { n: clones.length }, `✅ ${clones.length} oggetti copiati`)
+      : __kt("kbd.toast.copied", null, "✅ Oggetto copiato")
+  );
 }
 
 // ==================== PASTE ====================
@@ -122,7 +115,7 @@ async function copySelected() {
 async function paste() {
   const source = clipboardIsMulti ? clipboardObjects : clipboardObject ? [clipboardObject] : null;
   if (!source || !source.length) {
-    flashToast("❌ Nulla da incollare");
+    flashToast(__kt("kbd.toast.nothing", null, "❌ Nulla da incollare"));
     return;
   }
 
@@ -131,8 +124,19 @@ async function paste() {
   const active = canvas.getActiveObject();
   let pasteBaseX, pasteBaseY;
 
+  // Il «centro» è la media delle posizioni, uguale per chi si copia e per chi è
+  // selezionato: così la copia cade sempre 25 px più in là. Il centro del
+  // riquadro, in una selezione girata, è un altro punto (24/12/2026).
+  const media = (lista) => ({
+    x: lista.reduce((t, p) => t + (p.left || 0), 0) / lista.length,
+    y: lista.reduce((t, p) => t + (p.top || 0), 0) / lista.length
+  });
+
   if (active) {
-    const center = active.getCenterPoint();
+    const center =
+      active.type === "activeSelection" && typeof window.posaSulFoglio === "function"
+        ? media(active.getObjects().map((o) => window.posaSulFoglio(o)))
+        : active.getCenterPoint();
     pasteBaseX = center.x + 25;
     pasteBaseY = center.y + 25;
   } else {
@@ -151,9 +155,9 @@ async function paste() {
     let sourceCenterX = 0,
       sourceCenterY = 0;
     if (clipboardIsMulti && source.length > 0) {
-      const bbox = getSelectionBoundingBox(source);
-      sourceCenterX = bbox.left + bbox.width / 2;
-      sourceCenterY = bbox.top + bbox.height / 2;
+      const c = media(source);
+      sourceCenterX = c.x;
+      sourceCenterY = c.y;
     }
 
     for (let i = 0; i < source.length; i++) {
@@ -203,11 +207,11 @@ async function paste() {
     canvas.setActiveObject(sel);
   }
 
-  if (typeof pushState === "function") pushState();
+  // (la voce di Ctrl+Z l'ha già scritta endBatchOperation: una basta)
   if (typeof positionRadial === "function") positionRadial();
   if (typeof refreshRadialForSelection === "function") refreshRadialForSelection();
 
-  flashToast(`✅ ${pasted.length} oggetto/i incollato/i`);
+  flashToast(__kt("kbd.toast.pasted", { n: pasted.length }, `✅ ${pasted.length} oggetto/i incollato/i`));
 }
 
 // ==================== CUT ====================
@@ -234,7 +238,7 @@ async function cutSelected() {
 
   canvas.renderAll();
   if (typeof hideRadial === "function") hideRadial();
-  flashToast(`✂️ ${objects.length} oggetto/i tagliato/i`);
+  flashToast(__kt("kbd.toast.cut", { n: objects.length }, `✂️ ${objects.length} oggetto/i tagliato/i`));
 }
 
 // ==================== DELETE ====================
@@ -259,7 +263,7 @@ function deleteSelected() {
 
   canvas.renderAll();
   if (typeof hideRadial === "function") hideRadial();
-  flashToast(`🗑️ ${objects.length} oggetto/i eliminato/i`);
+  flashToast(__kt("kbd.toast.deleted", { n: objects.length }, `🗑️ ${objects.length} oggetto/i eliminato/i`));
 }
 
 // ==================== SPOSTAMENTO FORME / PAN — FUNZIONE GLOBALE ====================
@@ -298,6 +302,9 @@ window.handleArrowMovement = function (direction, evt) {
   const active = canvas.getActiveObject();
 
   if (active) {
+    // Il 🔒 vale anche per le frecce (24/12/2026)
+    if (typeof window.fermatoDalLucchetto === "function" && window.fermatoDalLucchetto(active)) return;
+
     // ── Spostamento oggetto / selezione multipla ──────────────────────────
     let dx = 0,
       dy = 0;
@@ -340,10 +347,41 @@ window.handleArrowMovement = function (direction, evt) {
 
 // ==================== KEYBOARD SHORTCUTS ====================
 
+// (Caccia ai bug, 24/12/2026) Due domande che si fanno anche inputMapping.js e
+// wacomTablet.js, perciò stanno su window.
+//
+// C'è una finestra di Mosaica aperta sopra il foglio? Allora i tasti sono suoi:
+// prima Canc eliminava la tessera selezionata SOTTO la finestra, le frecce la
+// spostavano e Ctrl+Z annullava nel mosaico senza che si vedesse.
+window.finestraAperta = function () {
+  try {
+    const l = document.querySelectorAll('[id$="Modal"], #saveLoader, #autoSaveCloseOverlay');
+    for (let i = 0; i < l.length; i++) {
+      if (l[i].id === "saveLoader" && l[i].getAttribute("aria-hidden") === "true") continue;
+      const s = getComputedStyle(l[i]);
+      if (s.display !== "none" && s.visibility !== "hidden" && s.position === "fixed") return true;
+    }
+  } catch (_) {}
+  return false;
+};
+// Chi ha il fuoco vuole i tasti per sé? "testo" = ci si scrive dentro: tutti.
+// "scelta" = cursori, menu a tendina, colori, caselle: solo le frecce (e simili);
+// Ctrl+Z e Canc restano di Mosaica anche subito dopo aver mosso un cursore.
+window.fuocoDellaTastiera = function () {
+  const a = document.activeElement;
+  if (!a || a === document.body) return "";
+  if (a.isContentEditable || a.tagName === "TEXTAREA") return "testo";
+  if (a.tagName === "SELECT") return "scelta";
+  if (a.tagName !== "INPUT") return "";
+  return /^(range|checkbox|radio|color|button|submit|reset|file)$/i.test(a.type) ? "scelta" : "testo";
+};
+
 function initKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
     // Ignora se siamo dentro un <input> o <textarea>
-    if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+    const fuoco = window.fuocoDellaTastiera();
+    if (fuoco === "testo") return;
+    if (window.finestraAperta()) return;
 
     const ctrlOrCmd = e.ctrlKey || e.metaKey;
 
@@ -412,7 +450,7 @@ function initKeyboardShortcuts() {
     // Step in MM reali (calibrazione-aware): 0.1 mm default, 1 mm con Shift,
     // 0.01 mm con Ctrl. Gestito da window.handleArrowMovement, riutilizzabile
     // anche da inputMapping.js per i tasti singoli mappati come frecce.
-    if (e.key.startsWith("Arrow")) {
+    if (e.key.startsWith("Arrow") && fuoco !== "scelta") {
       e.preventDefault();
       let dir = null;
       if (e.key === "ArrowLeft") dir = "left";

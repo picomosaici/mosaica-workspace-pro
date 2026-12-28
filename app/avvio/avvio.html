@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:" />
+<title>Mosaica Workspace Pro</title>
+<link rel="stylesheet" href="stile.css" />
+</head>
+<body>
+  <div id="presa"></div>
+  <div id="finestra">
+    <button id="riduci" type="button">–</button>
+    <button id="chiudi" type="button">✕</button>
+  </div>
+  <canvas id="mosaico" aria-hidden="true"></canvas>
+
+  <main id="lastra">
+    <canvas id="cornice" aria-hidden="true"></canvas>
+    <header>
+      <h1>Mosaica</h1>
+      <p id="versione">Workspace Pro</p>
+    </header>
+
+    <section id="inizio">
+      <p id="benvenuto" hidden></p>
+      <div id="voci" role="listbox" tabindex="0" aria-label="Mosaica"></div>
+      <p id="spiega" aria-live="polite"></p>
+      <div id="recenti" hidden></div>
+      <p id="conto" role="status"></p>
+    </section>
+
+    <section id="vista" hidden>
+      <div id="testa"><h2 id="titolo" tabindex="-1"></h2><div id="attrezzi"></div></div>
+      <div id="corpo"></div>
+      <p id="avviso" role="status"></p>
+      <div id="piede"></div>
+    </section>
+  </main>
+
+  <script src="testi.js"></script>
+  <script src="mosaico.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>

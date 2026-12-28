@@ -289,7 +289,7 @@ function addSrgbChunk(buf) {
  *  → { ok:true, name, bytes, ms, condition } | { ok:false, canceled:true } | { ok:false, code?, error }
  */
 function registerPrintIpc(ipcMain, deps) {
-  const { engine, app, dialog, getMainWindow } = deps;
+  const { engine, app, dialog, getMainWindow, onSaved } = deps;
   const log = typeof deps.appendLog === "function" ? deps.appendLog : () => {};
   let lastDir = null;
 
@@ -382,6 +382,7 @@ function registerPrintIpc(ipcMain, deps) {
         }
       }
       fs.writeFileSync(filePath, out);
+      if (onSaved) onSaved(filePath); // l'elenco delle uscite nella schermata di avvio
       const ms = Date.now() - t0;
       log(`${new Date().toISOString()}  export stampa ${format} ${w}x${h} ${condition || ""} ${out.length} byte in ${ms} ms`);
       return { ok: true, name: path.basename(filePath), bytes: out.length, ms, condition };

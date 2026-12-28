@@ -61,31 +61,47 @@ jobs:
           body: |
             ## 🎨 Mosaica Workspace Pro ${{ github.ref_name }}
 
-            Le punte delle tessere si mozzano direttamente sulla tessera, e il lato curvo dei settori si abbassa o parte dritto.
+            Arriva il 3D: costruisci la scena, la fissi come sfondo e ci disegni sopra le tessere, già di scorcio.
+
+            ### ⚠️ Da sapere prima di tutto
+
+            Nell'app installata la **calibrazione dello schermo** e altre impostazioni (sensibilità del lazo, timbro, lente, pennello selezione) **non si salvavano mai**: a ogni avvio tornavano quelle di fabbrica. Ora si ricordano. Dopo l'aggiornamento **rifai la calibrazione una volta**: da lì in poi resta.
 
             ### ✨ Novità
 
-            - ✂️ **Spunta delle tessere** — con una tessera a lati dritti selezionata (triangolo, trapezio, quadrato, rettangolo, forma libera anche della Palladiana) premi ✂️ nel menu radiale: **clic su una punta** e la punta si mozza con un lato dritto nuovo (1 mm la prima volta), **trascinando** scegli quanto, i due **capi** del taglio si spostano lungo il loro lato. Larghezza e capi anche in mm nell'Ispettore, **Togli questo taglio** e **↺ Rimetti le punte**. La tessera **resta lei**: colore, texture, famiglia fantasma 👻, posizione, rotazione
-            - ◠ **Curva dei settori** — sui settori del cerchio e dell'ovale, nell'Ispettore: **Curva %** abbassa il lato curvo verso la linea dritta fra i suoi capi (100 = l'arco di sempre, 0 = lato dritto) lasciando **identici i due lati dritti**; **Inizio / Fine curvatura** fanno partire il lato curvo dritto per N mm e curvare solo dopo, raccordato senza spigolo, con due pallini da trascinare sul settore
-            - 🔪 **Tavola delle Tessere** — nella distinta ogni forma col suo nome: «triangolo spuntato», «trapezio spuntato», «quadrato spuntato», «rettangolo spuntato», «settore schiacciato» (curva in %), «settore sagomato» (tratti dritti in mm)
+            - 🧊 **Scena 3D** — importa modelli **glTF/GLB, OBJ, STL, FBX** (anche gli ZIP di Sketchfab e Poly Haven), mettili in posa sul foglio, scegli orizzonte, punto di fuga, luce e stile, e **📌 Fissa sfondo** a 300 dpi. Si può tornare a cambiarla quando vuoi
+            - 🏛️ **79 modelli già pronti** — solidi, vasi, colonne, archi, muri, volte e cupole, pavimenti, fontane, costruzioni intere e le piramidi di Giza, coi filari di tessere già disegnati. Sono in metri veri, si accostano da soli con la 🧲 calamita e sono **liberi (CC0)**, anche per mosaici che vendi
+            - 📜 **Licenze e crediti** dei modelli importati: Mosaica le legge, avvisa, e mette il file `_crediti.txt` accanto alle esportazioni quando serve
+            - ✍️ **Tessera a mano** — disegni il contorno con la penna o col mouse e diventa una tessera vera. Sopra una scena fissata le tessere vengono **di scorcio**, una alla volta o a **file intere** col timbro
+            - 🏠 **Schermata di avvio** — progetti con la miniatura, cartelle coi mosaici trovate sui dischi, recupero del lavoro, esportazioni fatte, prova di mouse e penna
+            - 🧪 **Miscela dei colori** — fino a 8 colori con le loro parti, come le tempere o come tessere viste da lontano; **🔎 Trova la ricetta** di un colore
+            - 📷 **Il colore di una tessera vera** con la webcam (o col telefono). L'immagine non si salva e non si manda da nessuna parte
 
             ### 🐛 Correzioni
 
-            - 🖊️ Il tasto **«Ripeti» della penna Wacom** non faceva niente (mandava Ctrl+Y): ora ripristina, come <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>
-            - ↷ Il pulsante Ripristina diceva «Ctrl+Y»: il tasto giusto è <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>
-            - ⌨️ Nei campi in mm della spunta, <kbd>Esc</kbd> rimette il numero di prima
-            - 📖 Guida utente IT/EN aggiornata, con un capitolo nuovo
+            Una caccia ai bug su tutta Mosaica: quasi ottanta guasti riparati. I più importanti:
+
+            - 💾 <kbd>Ctrl</kbd>+<kbd>Z</kbd> su un progetto appena aperto poteva **svuotare il foglio**; un salvataggio fallito toglieva lo sfondo o troncava il file. Ora accanto a ogni progetto restano le ultime due copie
+            - 📏 L'Ispettore segnava **10,3 mm per una tessera da 10**: ora le misure sono quelle vere
+            - 🔒 Le tessere col lucchetto non si muovono più con frecce, misure e selezione multipla
+            - 🖱️ I tasti laterali del mouse non agganciano più le tessere; la penna non resta più muta dopo il perimetro o Alt+Tab
+            - 🔪 **Tavola delle Tessere**: misure giuste anche con la selezione stirata o ribaltata, e avviso quando un file è aperto in un altro programma
+            - 🔄 **Aggiornamenti**: il download riprende da dove si era fermato e l'installer già scaricato non si riscarica
+            - 🌍 Molti testi rimasti in italiano nell'interfaccia inglese
+
+            L'elenco completo è nel [CHANGELOG](https://github.com/picomosaici/mosaica-workspace-pro/blob/${{ github.ref_name }}/build/CHANGELOG.txt).
 
             ### 📥 Installazione
 
-            1. Scarica il file `MosaicaWorkspacePro-Setup-11.2026.exe` qui sotto
+            1. Scarica il file `MosaicaWorkspacePro-Setup-12.2026.exe` qui sotto
             2. Eseguilo (se Windows mostra *"Editore sconosciuto"*, clicca **Ulteriori informazioni → Esegui comunque**)
             3. Segui l'installer — puoi scegliere la lingua all'avvio
 
-            > 💡 Tavole salvate, calibrazioni e preferenze vengono **conservate** durante l'aggiornamento.
+            > 💡 Progetti, tavole salvate e preferenze vengono **conservati** durante l'aggiornamento.
 
             ### 📝 Note tecniche
 
-            - Versione interna: `11.2026.0`
-            - Fabric.js 5.5.2; nessuna dipendenza nuova
-            - I progetti salvati con le versioni precedenti si aprono normalmente; aperti con una versione vecchia, le tessere spuntate si vedono giuste e i settori curvati tornano interi
+            - Versione interna: `12.2026.0`
+            - Fabric.js 5.5.2; three.js 0.187.0 (MIT) dentro l'app, con fflate (MIT) e Draco (Apache 2.0)
+            - Guida utente IT/EN aggiornata, coi capitoli «Schermata di avvio», «Scena 3D» e «Tessera a mano»
+            - I progetti salvati con le versioni precedenti si aprono normalmente; un progetto con la Scena 3D riaperto **e risalvato** con una versione vecchia tiene lo sfondo ma perde la scena

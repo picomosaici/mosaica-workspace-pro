@@ -106,7 +106,7 @@ async function ensurePaperTexture(rotationDeg = 0) {
 
       if (!dataURL) {
         console.error("[PaperTexture] ❌ carta.png non trovata");
-        flashToast("⚠️ Texture carta non trovata — controlla texture-carta");
+        flashToast(_fdT("toast.paper.missing", null, "⚠️ Texture carta non trovata — controlla texture-carta"));
         reject(new Error("carta.png missing"));
         return;
       }
@@ -213,7 +213,7 @@ async function ensurePaperTexture(rotationDeg = 0) {
       }
     } catch (err) {
       console.error("[PaperTexture] Errore generale:", err);
-      flashToast("⚠️ Errore caricamento texture carta");
+      flashToast(_fdT("toast.paper.error", null, "⚠️ Errore caricamento texture carta"));
       reject(err);
     }
   });
@@ -859,6 +859,13 @@ function toggleFreehandMode() {
       });
   } else {
     btn.classList.remove("active");
+    // (24/12/2026) Con la penna si spengono anche gomma e acquerello: prima il
+    // loro pulsante restava acceso a strumento spento, e bisognava accendere e
+    // spegnere più volte per rimettere le cose a posto.
+    isEraserMode = false;
+    isWatercolorMode = false;
+    document.getElementById("eraserBtn")?.classList.remove("active");
+    document.getElementById("watercolorBtn")?.classList.remove("active");
     lockAllFreehandPaths();
 
     // la texture NON viene rimossa

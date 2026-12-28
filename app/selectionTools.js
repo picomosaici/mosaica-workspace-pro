@@ -788,6 +788,10 @@
       return false;
     }
 
+    // Il 🔒 vale anche per lo specchio (24/12/2026)
+    var ferma = _fn("fermatoDalLucchetto");
+    if (ferma && ferma(active)) return false;
+
     var multi = active.type === "activeSelection";
     var figli;
     if (multi) {

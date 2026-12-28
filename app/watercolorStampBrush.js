@@ -676,6 +676,8 @@ class WatercolorStampBrush extends fabric.PencilBrush {
     this.downPoint = pointer;
     this.smoothedAngle = null;
     this.tipAngleOffset = getBrushTipAngleOffset();
+    this._forza = null; // la spinta della penna durante il tocco (vedi _spintaDelTocco)
+    this._spintaDelTocco();
     this.rotationResponsiveness = 0.28;
     this.strokeStarted = false;
     this.hasDrawnAnyStamp = false;
@@ -720,6 +722,16 @@ class WatercolorStampBrush extends fabric.PencilBrush {
     // disegnano da soli su contextTop), quindi saltiamo entrambe le super-call.
   }
 
+  // (Caccia ai bug, 24/12/2026) Il tocco secco (un puntino) usciva sempre largo e
+  // pieno, anche appena sfiorando: al rilascio la pressione è già zero e non si
+  // guardava. Si tiene la spinta più forte sentita mentre la penna era giù.
+  _spintaDelTocco() {
+    const p = typeof window.wacomGetCurrentPressureRaw === "function" ? window.wacomGetCurrentPressureRaw() : null;
+    if (p == null || !(p > 0) || (this._forza && p <= this._forza.p)) return;
+    const f = (n) => (typeof window[n] === "function" ? window[n]() : 1);
+    this._forza = { p, larghezza: f("wacomGetWidthFactor") * f("wacomGetTiltWidthMultiplier"), flusso: f("wacomGetFlowFactor") * f("wacomGetOpacityFactor") };
+  }
+
   onMouseMove(pointer, options) {
     if (window.isAltPanning) return;
 
@@ -729,6 +741,7 @@ class WatercolorStampBrush extends fabric.PencilBrush {
     if (typeof window.wacomReadFromEvent === "function") {
       window.wacomReadFromEvent(options && options.e);
     }
+    if (!this.strokeStarted) this._spintaDelTocco();
 
     const p = pointer;
     if (!this.lastPoint || !this.downPoint) {
@@ -981,6 +994,7 @@ class WatercolorStampBrush extends fabric.PencilBrush {
       // Un click secco non ha direzione: vale quella di un tratto
       // orizzontale, come per l'anello (sparpagliamento in verticale).
       const clickPerp = { x: 0, y: 1 };
+      const spinta = this._forza || { larghezza: 1, flusso: 1 };
 
       if (this._useStreamingWorker && _gpuWorkerReady && _gpuWorker && this._strokeId) {
         this._queueStrokeStamp({
@@ -989,8 +1003,8 @@ class WatercolorStampBrush extends fabric.PencilBrush {
           perpX: clickPerp.x,
           perpY: clickPerp.y,
           rotation,
-          baseWidth: currentWatercolorWidth,
-          flow: currentWatercolorFlow,
+          baseWidth: currentWatercolorWidth * spinta.larghezza,
+          flow: currentWatercolorFlow * spinta.flusso,
           layers: Math.max(1, currentWatercolorLayers || 14),
           posJitter: currentPositionJitter,
           rotJitter: currentRotationJitter,
@@ -1003,7 +1017,7 @@ class WatercolorStampBrush extends fabric.PencilBrush {
         this.hasDrawnAnyStamp = true;
         this._flushStrokeChunk();
       } else {
-        this._stampAt(this.downPoint.x, this.downPoint.y, rotation, currentWatercolorWidth, clickPerp);
+        this._stampAt(this.downPoint.x, this.downPoint.y, rotation, currentWatercolorWidth * spinta.larghezza, clickPerp);
         this.hasDrawnAnyStamp = true;
       }
     }

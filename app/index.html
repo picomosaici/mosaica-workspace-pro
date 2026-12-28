@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mosaica Workspace Pro</title>
+    <!-- Scena 3D (cantiere «Mano Libera»): three.js è a moduli ES; questa mappa dice dove stanno.
+         Si carica solo entrando in Scena (scenaModelli.js, import()). -->
+    <script type="importmap">
+      { "imports": { "three": "./libs/three/three.module.js", "three/addons/": "./libs/three/addons/" } }
+    </script>
     <style>
       /* ══════════════════════════════════════════════════════════
          BASE
@@ -580,6 +585,476 @@
       #colorPopup.cw-ready #quickColors {
         border-top: 1px solid var(--col-border);
         padding-top: 8px;
+      }
+
+      /* ══════════════════════════════════════════════════════════
+         LA MISCELA (colorMixer.js, colorCam.js — «Caccia ai bug», Fetta 5):
+         DENTRO #colorPopup, a destra della ruota, due colonne: i comandi (.cm-ctl) e,
+         accanto, la miscela in grande (.cm-view, Fetta 6: prima era una striscia). Il popup si
+         allarga col padding (così il suo rettangolo la comprende e
+         keepOnScreen la tiene dentro la finestra); l'altezza resta quella
+         della ruota, e quello che non ci sta scorre.
+         ══════════════════════════════════════════════════════════ */
+      #colorPopup {
+        --cm-view: 320px;
+      }
+      @media (max-width: 990px) {
+        #colorPopup {
+          --cm-view: 190px;
+        }
+      }
+      #cmOpenBtn,
+      #colorMixerBox {
+        display: none;
+      }
+      #colorPopup.cm-ready #cmOpenBtn {
+        display: block;
+        flex: 0 0 auto;
+      }
+      #colorPopup.cm-open {
+        padding-right: calc(391px + var(--cm-view));
+        min-height: 520px;
+      }
+      #colorPopup.cm-open #colorMixerBox {
+        display: flex;
+      }
+      #colorMixerBox {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        bottom: 8px;
+        width: calc(362px + var(--cm-view));
+        padding-left: 12px;
+        border-left: 1px solid var(--col-border);
+        gap: 12px;
+        font-size: 12px;
+        color: var(--col-text);
+        user-select: none;
+      }
+      #colorMixerBox .cm-ctl,
+      #colorMixerBox .cm-view {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
+      }
+      #colorMixerBox .cm-ctl {
+        flex: 0 0 350px;
+      }
+      #colorMixerBox .cm-view {
+        flex: 0 0 var(--cm-view);
+      }
+      #colorMixerBox [hidden] {
+        display: none !important;
+      }
+      #colorMixerBox button,
+      #cmOpenBtn {
+        font-family: inherit;
+        color: var(--col-text);
+        background: #2b2b2b;
+        border: 1px solid var(--col-border-strong);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      #colorMixerBox button:hover:not(:disabled),
+      #cmOpenBtn:hover {
+        border-color: var(--col-accent-hot);
+      }
+      #colorMixerBox button:focus-visible,
+      #colorMixerBox input:focus-visible,
+      #cmOpenBtn:focus-visible {
+        outline: 2px solid var(--col-accent-hot);
+        outline-offset: 1px;
+      }
+      #colorMixerBox button:disabled {
+        opacity: 0.38;
+        cursor: default;
+      }
+      #colorMixerBox button.on,
+      #cmOpenBtn.on {
+        background: #0090b8;
+        border-color: #0090b8;
+        color: #fff;
+      }
+      #colorMixerBox .cm-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      /* il titolo è la maniglia per spostarla */
+      #colorMixerBox .cm-bar {
+        cursor: move;
+        touch-action: none;
+      }
+      /* mentre si prende un colore dal foglio, si vede (e si clicca) anche quello che sta sotto */
+      body.cw-picking #colorPopup.cm-open {
+        opacity: 0.12;
+        pointer-events: none;
+      }
+      #colorMixerBox .cm-title {
+        font-weight: 700;
+        font-size: 13px;
+        margin-right: auto;
+      }
+      #colorMixerBox .cm-seg {
+        display: flex;
+      }
+      #colorMixerBox .cm-seg button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      #colorMixerBox .cm-seg button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      #colorMixerBox .cm-seg button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      #colorMixerBox #cmClose {
+        border-color: transparent;
+        background: transparent;
+        color: var(--col-text-muted);
+        padding: 5px 6px;
+      }
+      /* la miscela in grande: sopra i colori che si sciolgono (o le cento tessere), sotto quello che viene */
+      #colorMixerBox .cm-well {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 0;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #111;
+      }
+      #cmWell {
+        display: block;
+        flex: 0 0 auto;
+        width: 100%;
+        aspect-ratio: 1;
+      }
+      #colorMixerBox .cm-res {
+        flex: 1 1 0;
+        min-height: 70px;
+        display: flex;
+      }
+      #cmResult {
+        flex: 1;
+        position: relative;
+      }
+      /* «in stampa»: incorniciato, o fra due colori vicini si perde. Clic: prende tutto il pannello, e «a video» resta in
+         un riquadro piccolo per il confronto. Un altro clic e torna piccolo. */
+      #colorMixerBox #cmPrint {
+        position: absolute;
+        right: 12px;
+        bottom: 12px;
+        width: calc(50% - 6px);
+        height: max(64px, 28%);
+        padding: 0;
+        border: 3px solid #fff;
+        border-radius: 8px;
+        box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000;
+        background: #1a1a1a;
+        cursor: zoom-in;
+        z-index: 1;
+      }
+      #colorMixerBox #cmPrint:hover {
+        border-color: var(--col-accent-hot);
+      }
+      #cmPrint i {
+        position: absolute;
+        right: 6px;
+        top: 6px;
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        background: rgba(0, 0, 0, 0.62);
+        color: #fff;
+        font-style: normal;
+        font-size: 15px;
+        line-height: 24px;
+        text-align: center;
+      }
+      #cmPrint i::before {
+        content: "⤢";
+      }
+      #colorMixerBox .cm-well.cm-full #cmPrint {
+        inset: 0;
+        width: auto;
+        height: auto;
+        cursor: zoom-out;
+      }
+      .cm-well.cm-full #cmPrint i::before {
+        content: "✕";
+      }
+      .cm-well.cm-full #cmPrint span {
+        left: auto;
+        right: 10px;
+        bottom: 10px;
+      }
+      .cm-well.cm-full #cmResult {
+        position: absolute;
+        left: 14px;
+        bottom: 14px;
+        width: 40%;
+        height: max(64px, 24%);
+        border: 3px solid #fff;
+        border-radius: 8px;
+        box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000;
+        z-index: 2;
+        pointer-events: none;
+      }
+      #colorMixerBox .cm-res span {
+        position: absolute;
+        left: 8px;
+        bottom: 8px;
+        padding: 1px 7px;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.62);
+        color: #fff;
+        font-size: 12px;
+        line-height: 18px;
+      }
+      #cmHex {
+        font-family: monospace;
+        user-select: text;
+      }
+      #colorMixerBox .cm-status {
+        margin-left: auto;
+      }
+      #colorMixerBox .cm-status.ok,
+      #colorMixerBox .cm-cam-state.ok {
+        color: #7fcf8f;
+      }
+      #colorMixerBox .cm-status.warn,
+      #colorMixerBox .cm-cam-state.warn {
+        color: #ffb020;
+      }
+      #colorMixerBox .cm-cam-state.dim {
+        color: var(--col-text-muted);
+      }
+      #cmList {
+        flex: 1 1 0;
+        min-height: 62px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 1px 4px 1px 1px;
+        scrollbar-width: thin;
+        scrollbar-color: #666 transparent;
+      }
+      #colorMixerBox .cm-row {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 27px;
+      }
+      #colorMixerBox .cm-row.off .cm-sw {
+        opacity: 0.35;
+      }
+      #colorMixerBox .cm-sw {
+        flex: 0 0 24px;
+        height: 24px;
+        padding: 0;
+        border-radius: 5px;
+      }
+      #colorMixerBox .cm-slider {
+        flex: 1 1 0;
+        min-width: 0;
+        margin: 0 4px;
+        accent-color: var(--col-accent-hot);
+        cursor: pointer;
+      }
+      #colorMixerBox .cm-step {
+        flex: 0 0 22px;
+        height: 24px;
+        padding: 0;
+      }
+      #colorMixerBox .cm-num {
+        flex: 0 0 40px;
+        width: 40px;
+        height: 24px;
+        box-sizing: border-box;
+        background: #1f1f1f;
+        color: var(--col-text);
+        border: 1px solid #555;
+        border-radius: 5px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+      }
+      #colorMixerBox .cm-num.bad {
+        border-color: #e74c3c;
+      }
+      #colorMixerBox .cm-pct {
+        flex: 0 0 44px;
+        text-align: right;
+        color: var(--col-text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      #colorMixerBox .cm-x {
+        flex: 0 0 20px;
+        height: 24px;
+        padding: 0;
+        border-color: transparent;
+        background: transparent;
+        color: var(--col-text-dim);
+      }
+      #colorMixerBox .cm-empty {
+        color: var(--col-text-muted);
+        line-height: 1.45;
+        padding: 4px 2px;
+      }
+      #colorMixerBox .cm-note {
+        flex: 0 0 16px;
+        line-height: 16px;
+        color: var(--col-text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #cmPans {
+        flex: 0 0 auto;
+        display: grid;
+        grid-template-columns: repeat(8, 1fr);
+        gap: 5px;
+        height: 63px;
+        align-content: start;
+        overflow-y: auto;
+        padding: 2px;
+        scrollbar-width: thin;
+        scrollbar-color: #666 transparent;
+      }
+      #cmPans .cm-empty {
+        grid-column: 1 / -1;
+      }
+      #cmPans .cm-pan {
+        height: 27px;
+        padding: 0;
+        position: relative;
+        border-radius: 5px;
+      }
+      #cmPans .cm-pan.recipe::after {
+        content: "";
+        position: absolute;
+        right: 3px;
+        top: 3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #fff;
+        border: 1px solid #000;
+      }
+      #cmPans .cm-pan.arm::before {
+        content: "✕";
+        position: absolute;
+        inset: 0;
+        border-radius: 4px;
+        background: rgba(190, 30, 30, 0.9);
+        color: #fff;
+        line-height: 25px;
+      }
+      #colorMixerBox .cm-check {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-right: auto;
+        color: var(--col-text-muted);
+        cursor: pointer;
+      }
+      #colorMixerBox .cm-check input {
+        accent-color: var(--col-accent-hot);
+        margin: 0;
+      }
+      /* la webcam prende il posto delle righe e delle vaschette; la miscela resta accanto, sotto gli occhi */
+      #cmCam {
+        display: none;
+        flex: 1 1 0;
+        min-height: 0;
+        flex-direction: column;
+        gap: 7px;
+      }
+      #colorMixerBox.cm-cam #cmCam {
+        display: flex;
+      }
+      #colorMixerBox.cm-cam .cm-main {
+        display: none;
+      }
+      #cmCamSel {
+        flex: 1 1 0;
+        min-width: 0;
+        background: #2b2b2b;
+        color: var(--col-text);
+        border: 1px solid #555;
+        border-radius: 6px;
+        padding: 4px;
+        font-size: 12px;
+      }
+      #cmCamBox {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 110px;
+        background: #000;
+        border-radius: 6px;
+        overflow: hidden;
+        cursor: crosshair;
+        touch-action: none;
+      }
+      #cmCamVideo {
+        display: block;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        pointer-events: none;
+      }
+      #cmCamRing {
+        position: absolute;
+        box-sizing: border-box;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1px #000;
+        pointer-events: none;
+      }
+      #cmCamHelp {
+        position: absolute;
+        inset: 0;
+        overflow-y: auto;
+        padding: 10px 12px;
+        background: rgba(15, 15, 15, 0.96);
+        line-height: 1.5;
+        cursor: default;
+        user-select: text;
+      }
+      #cmCamSwatch {
+        flex: 0 0 48px;
+        height: 28px;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+      }
+      #cmCamHex {
+        font-family: monospace;
+        user-select: text;
+      }
+      #cmCamSize {
+        flex: 1 1 0;
+        min-width: 0;
+        accent-color: var(--col-accent-hot);
+      }
+      #cmCamMsg {
+        flex: 0 0 auto;
+        min-height: 32px;
+        line-height: 16px;
+        color: var(--col-text-muted);
+      }
+      #cmCamMsg.bad {
+        color: #ffb020;
       }
 
       /* ── COLORI RAPIDI (pastiglie tonde) ──────────────────────────
@@ -1440,6 +1915,16 @@
         gap: 6px;
         padding: 10px 0;
         box-shadow: 2px 0 12px rgba(0, 0, 0, 0.35);
+        /* finestra bassa: i pulsanti che non ci stanno si raggiungono scorrendo,
+           con la stessa barretta delle miniature delle texture */
+        overflow-y: auto;
+        overflow-x: hidden;
+        scrollbar-width: thin;
+        scrollbar-color: var(--col-accent-hot) rgba(0, 0, 0, 0.45);
+      }
+      /* senza questo, in poco spazio si schiaccerebbero invece di scorrere */
+      #leftToolbar > * {
+        flex-shrink: 0;
       }
       .tool-btn {
         width: 42px;
@@ -2306,6 +2791,397 @@
         text-align: center;
         white-space: nowrap;
       }
+
+      /* ── Scena 3D (cantiere «Mano Libera», Fetta 1) ── */
+      body.scena-attiva #scenaBtn {
+        background: var(--col-accent);
+        color: #fff;
+      }
+      #inspectorScenaSection .inspector-row .lbl {
+        font-size: 12px;
+        color: var(--col-text-dim);
+        min-width: 82px;
+        flex-shrink: 0;
+      }
+      .sc-due {
+        display: flex;
+        gap: 6px;
+      }
+      .sc-due .inspector-btn {
+        flex: 1;
+        min-width: 0;
+      }
+      .sc-elenco {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 8px 0 4px;
+        max-height: 190px;
+        overflow-y: auto;
+      }
+      .sc-voce-nome {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sc-voce {
+        display: flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        width: 100%;
+        background: #2b2b2b;
+        color: var(--col-text);
+        border: 1px solid #555;
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+        cursor: pointer;
+        text-align: left;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .sc-voce.on {
+        border-color: #ffc107;
+        box-shadow: inset 0 0 0 1px #ffc107;
+      }
+      .sc-voce.manca {
+        color: #ff8a80;
+      }
+      .sc-badge {
+        flex-shrink: 0;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 8px;
+        background: #3a3a3a;
+        color: #ddd;
+      }
+      .sc-badge.lic-ok {
+        background: #1e5631;
+        color: #c8f7d4;
+      }
+      .sc-badge.lic-sa {
+        background: #1d4e89;
+        color: #d4e6ff;
+      }
+      .sc-badge.lic-attento {
+        background: #8a4b00;
+        color: #ffe2b8;
+      }
+      .sc-badge.lic-chiedi {
+        background: #6b1f1f;
+        color: #ffd0d0;
+      }
+      .sc-lic {
+        font-size: 12px;
+        color: var(--col-text-dim);
+        margin: -2px 0 8px;
+      }
+      .sc-avv {
+        margin-top: 4px;
+        color: #ffcc80;
+        line-height: 1.35;
+      }
+      .sc-seg {
+        display: flex;
+        border: 1px solid #555;
+        border-radius: 6px;
+        overflow: hidden;
+        margin-bottom: 8px;
+      }
+      .sc-seg button {
+        flex: 1;
+        min-width: 0;
+        background: #2b2b2b;
+        color: var(--col-text);
+        border: 0;
+        padding: 5px 4px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .sc-seg button + button {
+        border-left: 1px solid #555;
+      }
+      .sc-seg button.active {
+        background: var(--col-accent);
+        color: #fff;
+      }
+      .sc-check {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        margin-bottom: 6px;
+        cursor: pointer;
+      }
+      .sc-nota {
+        font-size: 11px;
+        color: var(--col-text-dim);
+        line-height: 1.4;
+        margin: 4px 0 8px;
+      }
+      .inspector-btn.sc-fissa {
+        background: #c77700;
+        font-weight: 700;
+        margin: 6px 0;
+      }
+      .inspector-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+        filter: none;
+      }
+      /* ── Tessera a mano (cantiere «Mano Libera», Fetta 2) ── */
+      body.manolibera-attiva #manoLiberaBtn {
+        background: var(--col-accent);
+        color: #fff;
+      }
+      #inspectorManoLiberaSection .inspector-row .lbl {
+        font-size: 12px;
+        color: var(--col-text-dim);
+        min-width: 70px;
+        flex-shrink: 0;
+      }
+      .ml-modella {
+        align-items: center;
+      }
+      .ml-campione {
+        display: inline-block;
+        width: 22px;
+        height: 22px;
+        border-radius: 4px;
+        border: 1px solid #666;
+        flex-shrink: 0;
+        margin-right: 6px;
+      }
+      .ml-nome {
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ml-due {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 6px;
+      }
+      .ml-due .inspector-btn {
+        flex: 1;
+        min-width: 0;
+      }
+      .ml-seg {
+        display: flex;
+        border: 1px solid #555;
+        border-radius: 6px;
+        overflow: hidden;
+        margin-bottom: 8px;
+      }
+      .ml-seg button {
+        flex: 1;
+        min-width: 0;
+        background: #2b2b2b;
+        color: var(--col-text);
+        border: 0;
+        padding: 5px 4px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .ml-seg button + button {
+        border-left: 1px solid #555;
+      }
+      .ml-seg button.active {
+        background: var(--col-accent);
+        color: #fff;
+      }
+      .ml-spunta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        margin: 4px 0 8px;
+        cursor: pointer;
+      }
+      .ml-etichetta {
+        font-size: 12px;
+        color: var(--col-text-dim);
+        margin: 2px 0 4px;
+      }
+      .ml-num {
+        width: 52px;
+        flex: 0 0 52px;
+        box-sizing: border-box;
+        background: #1e1e1e;
+        color: var(--col-text);
+        border: 1px solid #555;
+        border-radius: 4px;
+        padding: 3px 4px;
+        font-size: 12px;
+      }
+      .inspector-row .ml-unita {
+        min-width: 0;
+        flex-shrink: 0;
+        color: var(--col-text-dim);
+      }
+      .ml-seg button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .ml-nota {
+        font-size: 11px;
+        color: var(--col-text-dim);
+        line-height: 1.4;
+        margin: 4px 0 8px;
+      }
+      .scena-modale {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.82);
+        z-index: 20002;
+        align-items: center;
+        justify-content: center;
+      }
+      .sc-mod-box {
+        background: #1f1f1f;
+        color: #eee;
+        padding: 18px 20px;
+        border-radius: 12px;
+        width: 480px;
+        max-width: 92vw;
+        max-height: 88vh;
+        overflow: auto;
+        box-shadow: 0 15px 50px rgba(0, 0, 0, 0.8);
+        --col-text: #eee;
+        --col-text-dim: #aaa;
+      }
+      .sc-mod-testa {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .sc-mod-testa h3 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .sc-mod-x {
+        background: none;
+        border: 0;
+        color: #aaa;
+        font-size: 18px;
+        cursor: pointer;
+      }
+      .sc-mod-box .lbl {
+        min-width: 92px;
+        font-size: 12px;
+      }
+      .sc-testo {
+        text-align: left !important;
+        font-family: inherit !important;
+      }
+      /* la Libreria di base (Fetta L): categorie e miniature */
+      .sc-mod-box.sc-larga {
+        width: 860px;
+      }
+      #scKit {
+        margin-bottom: 6px;
+      }
+      #scKit .inspector-btn {
+        width: 100%;
+        margin-top: 4px;
+      }
+      .sc-gruppi {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 10px 0;
+      }
+      .sc-gruppi button {
+        background: #2b2b2b;
+        color: #ddd;
+        border: 1px solid #4a4a4a;
+        border-radius: 14px;
+        padding: 4px 11px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .sc-gruppi button.on {
+        background: #2a6cff;
+        border-color: #2a6cff;
+        color: #fff;
+      }
+      .sc-base {
+        max-height: 56vh;
+        overflow-y: auto;
+        padding-right: 6px;
+      }
+      .sc-base h4 {
+        margin: 10px 0 6px;
+        font-size: 13px;
+        color: #cfd6e4;
+      }
+      .sc-griglia {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+        gap: 8px;
+      }
+      .sc-mini {
+        display: flex;
+        flex-direction: column;
+        background: #2b2b2b;
+        color: #eee;
+        border: 1px solid #444;
+        border-radius: 8px;
+        padding: 0;
+        overflow: hidden;
+        cursor: pointer;
+        font-size: 11px;
+        line-height: 1.25;
+      }
+      .sc-mini:hover,
+      .sc-mini:focus-visible {
+        border-color: #2a6cff;
+        outline: none;
+      }
+      .sc-mini i {
+        width: 100%;
+        aspect-ratio: 1;
+        display: block;
+        background: #eef1f5;
+      }
+      .sc-mini span {
+        padding: 5px 6px 6px;
+      }
+      .sc-lib {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .sc-lib-voce {
+        border: 1px solid #444;
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+      .sc-lib-nome {
+        font-weight: 700;
+        margin-bottom: 4px;
+      }
+      .sc-cred {
+        width: 100%;
+        min-height: 150px;
+        box-sizing: border-box;
+        background: #2b2b2b;
+        color: #eee;
+        border: 1px solid #555;
+        border-radius: 6px;
+        padding: 8px;
+        font-size: 12px;
+        line-height: 1.45;
+        resize: vertical;
+      }
     </style>
   </head>
 
@@ -2522,6 +3398,15 @@
             title="Si accende col ⚠: sostituisce il colore col più vicino che la stampa sa fare">
             🖨️ Portalo in stampa
           </button>
+          <button
+            id="cmOpenBtn"
+            type="button"
+            aria-expanded="false"
+            data-i18n="colorMixer.open.label"
+            data-i18n-title="colorMixer.open.tooltip"
+            title="Apri la miscela: metti insieme più colori, decidi quante parti di ognuno, o prendili dalla webcam">
+            🧪 Miscela
+          </button>
         </div>
         <label class="cw-check" data-i18n-title="colorWheel.map.tooltip" title="Nel quadrato, a righe, la zona che la stampa non sa fare con questo profilo">
           <input type="checkbox" id="cwGamutMap" checked /> <span data-i18n="colorWheel.map.label">Segna dove la stampa non arriva</span>
@@ -2541,6 +3426,82 @@
       </div>
       <div style="height: 8px"></div>
       <div id="quickColors" class="quick-colors"></div>
+
+      <!-- La miscela (colorMixer.js) e la webcam (colorCam.js): «Caccia ai bug», Fetta 5 -->
+      <div id="colorMixerBox">
+       <div class="cm-ctl">
+        <div class="cm-line cm-bar">
+          <span class="cm-title" data-i18n="colorMixer.title">🧪 Miscela</span>
+          <div class="cm-seg">
+            <button type="button" data-cm-mode="pigmenti" data-i18n="colorMixer.mode.pigment" data-i18n-title="colorMixer.mode.pigment.tooltip" title="Come sulla tavolozza: giallo e blu fanno verde. Segue il comportamento delle tempere, non una marca precisa.">Pigmenti</button>
+            <button type="button" data-cm-mode="lontano" data-i18n="colorMixer.mode.far" data-i18n-title="colorMixer.mode.far.tooltip" title="Come un mosaico visto da lontano: tessere di colori diversi vicine, e l'occhio fa la media della luce.">Da lontano</button>
+          </div>
+          <button id="cmClose" type="button" data-i18n-title="colorMixer.close" data-i18n-aria-label="colorMixer.close" aria-label="Chiudi la miscela" title="Chiudi la miscela">✕</button>
+        </div>
+        <div id="cmList" class="cm-main"></div>
+        <div id="cmNote" class="cm-note cm-main"></div>
+        <div class="cm-line cm-main">
+          <div class="cm-seg">
+            <button type="button" data-cm-tab="colori" data-i18n="colorMixer.tab.colors" data-i18n-title="colorMixer.tab.colors.tooltip" title="Sedici colori da tavolozza">Colori</button>
+            <button type="button" data-cm-tab="inchiostri" data-i18n="colorMixer.tab.inks" data-i18n-title="colorMixer.tab.inks.tooltip" title="Gli inchiostri del profilo scelto nella 🖨️ Prova di stampa, come escono a stampa">Inchiostri</button>
+            <button type="button" data-cm-tab="mie" data-i18n="colorMixer.tab.mine" data-i18n-title="colorMixer.tab.mine.tooltip" title="I tuoi colori e le miscele salvate">Mie</button>
+          </div>
+          <button id="cmRecipe" type="button" style="margin-left: auto" data-i18n="colorMixer.recipe.label" data-i18n-title="colorMixer.recipe.tooltip" title="Cerca quali vaschette di questa tavolozza, e quante parti, danno il colore che c'è adesso nella ruota">🔎 Trova la ricetta</button>
+        </div>
+        <div id="cmPans" class="cm-main"></div>
+        <div class="cm-line cm-main">
+          <button id="cmFromWheel" type="button" data-i18n="colorMixer.from.wheel" data-i18n-title="colorMixer.from.wheel.tooltip" title="Metti nella miscela il colore che c'è adesso nella ruota">+ Ruota</button>
+          <button id="cmFromSheet" type="button" data-i18n="colorMixer.from.sheet" data-i18n-title="colorMixer.from.sheet.tooltip" title="Metti nella miscela un colore preso dal foglio col contagocce (Shift: la media attorno)">+ Foglio</button>
+          <button id="cmFromCam" type="button" aria-pressed="false" data-i18n="colorMixer.from.cam" data-i18n-title="colorMixer.from.cam.tooltip" title="Prendi il colore da una tessera vera con la webcam (o col telefono collegato al PC)">📷 Webcam</button>
+          <button id="cmRestart" type="button" style="margin-left: auto" data-i18n="colorMixer.restart" data-i18n-title="colorMixer.restart.tooltip" title="Svuota la miscela e riparti dal colore della ruota">Da capo</button>
+        </div>
+        <div class="cm-line cm-main">
+          <label class="cm-check" data-i18n-title="colorMixer.live.tooltip" title="Acceso: la miscela va subito alle tessere scelte (o alla penna), e Ctrl+Z torna indietro. Spento: ci va solo con «Usa».">
+            <input id="cmLive" type="checkbox" checked /> <span data-i18n="colorMixer.live">Dal vivo</span>
+          </label>
+          <button id="cmSave" type="button" data-i18n="colorMixer.save" data-i18n-title="colorMixer.save.tooltip" title="Metti questa miscela, con la sua ricetta, fra le tue vaschette">⭐ Salva</button>
+          <button id="cmUse" type="button" data-i18n="colorMixer.use" data-i18n-title="colorMixer.use.tooltip" title="Dai questo colore alle tessere scelte (o alla penna)">Usa questo colore</button>
+        </div>
+
+        <div id="cmCam">
+          <div class="cm-line">
+            <button id="cmCamBack" type="button" data-i18n="colorCam.back" data-i18n-title="colorCam.back.tooltip" title="Spegni la webcam e torna alle parti">‹ Miscela</button>
+            <select id="cmCamSel" data-i18n-title="colorCam.select" data-i18n-aria-label="colorCam.select" aria-label="Quale webcam" title="Quale webcam"></select>
+            <button id="cmCamRetry" type="button" data-i18n-title="colorCam.retry" data-i18n-aria-label="colorCam.retry" aria-label="Riprova" title="Riprova">↻</button>
+            <button id="cmCamPhone" type="button" data-i18n-title="colorCam.phone" data-i18n-aria-label="colorCam.phone" aria-label="Usare il telefono come webcam" title="Usare il telefono come webcam">📱</button>
+          </div>
+          <div id="cmCamBox" data-i18n-title="colorCam.box" title="Clicca (o trascina) dove leggere il colore">
+            <video id="cmCamVideo" muted playsinline></video>
+            <div id="cmCamRing" hidden></div>
+            <div id="cmCamHelp" hidden data-i18n-html="colorCam.phone.help"></div>
+          </div>
+          <div class="cm-line">
+            <span id="cmCamSwatch"></span><span id="cmCamHex">—</span><span id="cmCamState" class="cm-cam-state"></span>
+            <button id="cmCamWhite" type="button" style="margin-left: auto" data-i18n="colorCam.white" data-i18n-title="colorCam.white.tooltip" title="Inquadra un foglio bianco e premi: da lì in poi i colori sono letti rispetto a quel bianco">⬜ Bianco</button>
+          </div>
+          <div class="cm-line">
+            <span data-i18n="colorCam.size">Cerchietto</span>
+            <input id="cmCamSize" type="range" min="6" max="60" step="1" value="16" data-i18n-title="colorCam.size.tooltip" title="Quanto è grande il punto che si legge: largo per una tinta unita, stretto per un dettaglio" />
+          </div>
+          <div id="cmCamMsg"></div>
+          <div class="cm-line">
+            <button id="cmCamAdd" type="button" data-i18n="colorCam.add" data-i18n-title="colorCam.add.tooltip" title="Aggiungi questo colore alla miscela">+ Nella miscela</button>
+            <button id="cmCamWheel" type="button" data-i18n="colorCam.wheel" data-i18n-title="colorCam.wheel.tooltip" title="Usa questo colore così com'è: va nella ruota, e alle tessere scelte (o alla penna)">Nella ruota</button>
+            <button id="cmCamKeep" type="button" data-i18n="colorCam.keep" data-i18n-title="colorCam.keep.tooltip" title="Tienilo fra le tue vaschette «Mie»">⭐ Fra le mie</button>
+          </div>
+        </div>
+       </div>
+       <div class="cm-view">
+        <div class="cm-well">
+          <canvas id="cmWell" width="320" height="320" aria-hidden="true"></canvas>
+          <div class="cm-res">
+            <div id="cmResult"><span data-i18n="colorWheel.swatch.screen">a video</span></div>
+            <button id="cmPrint" type="button" aria-expanded="false" data-i18n-title="colorMixer.print.expand" title="Ingrandisci «in stampa» su tutto il pannello"><i aria-hidden="true"></i><span data-i18n="colorWheel.swatch.print">in stampa</span></button>
+          </div>
+        </div>
+        <div class="cm-line"><span id="cmHex">—</span><span id="cmStatus" class="cm-status"></span></div>
+       </div>
+      </div>
     </div>
     
     <!-- ════════════════════════════════════════════════════════
@@ -2704,6 +3665,7 @@
               <input type="checkbox" id="autoOpenCheckbox" />
               <span data-i18n="menu.file.autoOpen.label">Apri progetto all'avvio</span>
             </label>
+            <button id="tornaAvvioBtn" data-i18n="menu.file.startScreen.label" data-i18n-title="menu.file.startScreen.tooltip" title="Salva, chiude il mosaico e torna alla schermata di avvio">🚪 Schermata di avvio</button>
             <hr />
             <!-- ── Sezione aggiornamenti ── -->
             <button id="checkUpdatesBtn" data-i18n="menu.update.check.label" data-i18n-title="menu.update.check.tooltip" title="Verifica aggiornamenti">🔄 Verifica aggiornamenti</button>
@@ -2893,6 +3855,7 @@
       <button id="selectToolBtn" class="tool-btn active" data-i18n-title="leftToolbar.select.tooltip" title="Seleziona / Sposta (default)">🖱️</button>
       <button id="addShapeBtn" class="tool-btn" data-i18n-title="leftToolbar.addShape.tooltip" title="Aggiungi forma al centro del canvas">➕</button>
       <button id="customShapeBtn" class="tool-btn" data-i18n-title="leftToolbar.customShape.tooltip" title="Crea forma personalizzata (poligono non standard)">✏️➕</button>
+      <button id="manoLiberaBtn" class="tool-btn" aria-pressed="false" data-i18n-title="leftToolbar.manoLibera.tooltip" title="Tessera a mano — disegna il contorno con la penna o il mouse e diventa una tessera, copia della tessera selezionata (colore, texture, famiglia fantasma). Tap = spigolo, trascina = mano libera, torna al 1° punto per chiudere. Esc = esci.">✍️</button>
       <button
         id="lassoSelectBtn"
         class="tool-btn"
@@ -2937,6 +3900,7 @@
       <button id="watercolorBtn" class="tool-btn" data-i18n-title="leftToolbar.watercolor.tooltip" title="Acquerello — pennellata con bleed">💧</button>
       <button id="freehandClipBtn" class="tool-btn" data-i18n-title="leftToolbar.freehandClip.tooltip" title="Perimetro di contenimento del disegno (penna/acquerello): colora solo dentro l'area. Tap = vertice, Shift+tap = vertice morbido, trascina = mano libera (a lente spenta), con la lente tieni premuto = mira lenta, le maniglie si spostano, doppio-click su un lato = punto nuovo, CANC = togli, Invio = chiudi/fine, ESC = esci. Frecce = sposta il punto selezionato (0,1 mm; Shift 1 mm; Ctrl 0,01 mm). Curve: M o doppio-click su una maniglia = morbido/spigolo (quadrata = spigolo, tonda = morbido); trascina il rombo a metà lato = arco; M o doppio-click sul rombo = via l'arco. Click destro = cancella. L = lente mirino.">⬡</button>
       <button id="stampBtn" class="tool-btn" aria-pressed="false" data-i18n-title="leftToolbar.stamp.tooltip" title="Pennello Timbro — copia un pezzo dello sfondo (immagine o carta) e lo ridipinge dove passi il pennello. Ctrl+Click sceglie il pezzo da copiare. Sta sopra lo sfondo e sotto penna e acquerello.">🖼️</button>
+      <button id="scenaBtn" class="tool-btn" aria-pressed="false" data-i18n-title="leftToolbar.scena.tooltip" title="Scena 3D — importa modelli 3D (glTF, OBJ, STL, FBX, ZIP di Sketchfab), mettili in posa sul foglio e fissali come sfondo da cui disegnare le tessere. Esc = esci.">🧊</button>
       <div class="tool-divider"></div>
       <button id="selectFreehandBtn" class="tool-btn" data-i18n-title="leftToolbar.selectFreehand.tooltip" title="Lista linee disegnate (selettore)">📋</button>
       <button id="clearAllFreehandBtn" class="tool-btn danger" data-i18n-title="leftToolbar.clearAllFreehand.tooltip" title="Cancella TUTTO il disegno a mano libera">
@@ -2991,6 +3955,13 @@
               title="Altezza in mm — Invio per applicare, Esc per annullare" />
             <span class="val">mm</span>
           </div>
+          <div class="inspector-divider"></div>
+        </div>
+
+        <!-- ── RADDRIZZA SULLA SUPERFICIE (cantiere «Mano Libera», Fetta 3: lo mostra manoLibera.js
+             quando fra le tessere selezionate ce n'è una a 4 lati e c'è uno sfondo fissato dalla Scena) ── -->
+        <div id="inspectorRaddrizzaBlock" style="display: none">
+          <button class="inspector-btn" id="mlRaddrizzaSel" style="width: 100%" data-i18n="manoLibera.straighten.selected" data-i18n-title="manoLibera.straighten.selected.tooltip" title="Le tessere selezionate a 4 lati diventano rettangoli veri sulla superficie del modello dello sfondo fissato: angoli di 90° sull'oggetto, non sul foglio. Ctrl+Z le rimette com'erano.">⟂ Raddrizza sulla superficie</button>
           <div class="inspector-divider"></div>
         </div>
 
@@ -5014,9 +5985,15 @@
     <script src="selectionTools.js"></script>
     <script src="textureGhost.js"></script>
     <script src="spuntaTessere.js"></script>
+    <script src="scenaModelli.js"></script>
+    <script src="manoLibera.js"></script>
     <script src="softProof.js"></script>
     <script src="printColor.js"></script>
     <script src="colorWheel.js"></script>
+    <script src="mixEngine.js"></script>
+    <script src="colorCam.js"></script>
+    <script src="colorMixer.js"></script>
+    <script src="ponteAvvio.js"></script>
 
     <!-- ════════════════════════════════════════════════════════
          BOOT-UI (NUOVO): apre/chiude dropdown, sincronizza Inspector
@@ -5154,6 +6131,21 @@
         // Esposto globale così renderer.js può chiamarlo
         window.setInspectorSection = setInspectorSection;
 
+        // Testo nella lingua scelta, col ripiego in italiano.
+        function tr0(k, p, fb) {
+          try {
+            const v = window.i18n && typeof window.i18n.t === "function" ? window.i18n.t(k, p) : k;
+            if (v && v !== k) return v;
+          } catch (_) {}
+          return fb;
+        }
+        // Il nome della forma, non quello interno di Fabric («rect», «path»…).
+        const NOMI_FORMA = { rect: "rettangolo", circle: "cerchio", ellipse: "ellisse", triangle: "triangolo", trapezoid: "trapezio", sector: "settore", polygon: "poligono", custom: "forma libera", path: "forma libera", group: "gruppo", image: "immagine" };
+        function nomeForma(o) {
+          const t = String((o && (o.__shapeType || (o.__shape && o.__shape.type) || o.type)) || "");
+          return NOMI_FORMA[t] ? tr0("forma." + t, null, NOMI_FORMA[t]) : t || "—";
+        }
+
         function refreshInspectorContext() {
           // Priorità: forma selezionata > strumento attivo > default
           try {
@@ -5164,7 +6156,7 @@
             const isTri =
               obj && (obj.__shapeType === "triangle" || (obj.type === "polygon" && obj.__shape && obj.__shape.angles));
             if (isTri) {
-              setInspectorSection("triangle", "Triangolo selezionato");
+              setInspectorSection("triangle", tr0("inspector.subtitle.triangle", null, "Triangolo selezionato"));
               return;
             }
 
@@ -5174,7 +6166,7 @@
               (obj.__shapeType === "trapezoid" ||
                 (obj.type === "polygon" && obj.__shape && obj.__shape.type === "trapezoid"));
             if (isTrap) {
-              setInspectorSection("trapezoid", "Trapezio selezionato");
+              setInspectorSection("trapezoid", tr0("inspector.subtitle.trapezoid", null, "Trapezio selezionato"));
               return;
             }
 
@@ -5185,25 +6177,30 @@
               return;
             }
             if (isWatercolorOn()) {
-              setInspectorSection("acquerello", "Strumento: acquerello");
+              setInspectorSection("acquerello", tr0("inspector.subtitle.watercolor", null, "Strumento: acquerello"));
               return;
             }
             if (isEraserOn()) {
-              setInspectorSection("penna", "Strumento: gomma");
+              setInspectorSection("penna", tr0("inspector.subtitle.eraser", null, "Strumento: gomma"));
               return;
             }
             if (isFreehandOn()) {
-              setInspectorSection("penna", "Strumento: penna");
+              setInspectorSection("penna", tr0("inspector.subtitle.pen", null, "Strumento: penna"));
               return;
             }
 
             // Selezione generica?
             if (obj) {
-              setInspectorSection("default", `Oggetto selezionato (${obj.type || "—"})`);
+              setInspectorSection(
+                "default",
+                obj.type === "activeSelection"
+                  ? tr0("inspector.subtitle.many", { n: obj.getObjects().length }, `${obj.getObjects().length} tessere selezionate`)
+                  : tr0("inspector.subtitle.object", { tipo: nomeForma(obj) }, `Selezionato: ${nomeForma(obj)}`)
+              );
               return;
             }
 
-            setInspectorSection("default", "Nessuna selezione");
+            setInspectorSection("default", tr0("inspector.subtitle.empty", null, "Nessuna selezione"));
           } catch (err) {
             console.warn("[bootUI] refreshInspectorContext err", err);
           }
@@ -5229,16 +6226,16 @@
             const c = window.canvas;
             const obj = c && c.getActiveObject ? c.getActiveObject() : null;
             if (!obj) {
-              ss.textContent = "Nessuna";
+              ss.textContent = tr0("statusBar.selection.empty", null, "Nessuna");
               return;
             }
 
             if (obj.type === "activeSelection") {
-              ss.textContent = `${obj.getObjects().length} oggetti`;
+              ss.textContent = tr0("statusBar.selection.many", { n: obj.getObjects().length }, `${obj.getObjects().length} oggetti`);
               return;
             }
 
-            const t = obj.__shapeType || (obj.__shape && obj.__shape.type) || obj.type || "oggetto";
+            const t = nomeForma(obj);
 
             // ── Misure intrinseche della forma (senza rotazione AABB).
             // Usiamo getScaledWidth/Height come fa updateMeasureOverlay: in questo modo

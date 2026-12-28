@@ -1675,18 +1675,41 @@
     }
   }
 
-  // L'angolo TOTALE di un pezzo: il suo più quello dei contenitori
-  // (una ActiveSelection ruotata e non ancora sciolta porta la sua
-  // rotazione dentro calcTransformMatrix dei figli).
+  // L'angolo da togliere a un pezzo perché la sua base stia orizzontale.
+  // Da solo è il suo `angle`. Dentro una selezione ancora accesa (il caso di
+  // «Solo le tessere selezionate») NON è la somma degli angoli: se la
+  // selezione è stirata o ribaltata con le maniglie la somma è sbagliata e
+  // la tessera usciva storta. È la direzione della base sul foglio, la
+  // stessa che Fabric scrive nella tessera quando la selezione si scioglie.
+  // Poi: mai capovolta. Sciogliendo una selezione specchiata, Fabric scrive
+  // «◨» come «girata di 180° + ⬓»: tolti i 180° restava a testa in giù. Mezzo
+  // giro in più non cambia la tessera (non è uno specchio), solo come sta.
   function angoloTotale(o) {
-    var a = 0,
-      x = o,
-      guard = 0;
-    while (x && guard++ < 16) {
-      a += Number(x.angle) || 0;
-      x = x.group;
-    }
+    var M = o.calcTransformMatrix();
+    var a = o.group ? (Math.atan2(M[1], M[0]) * 180) / Math.PI : Number(o.angle) || 0;
+    var r = (a * Math.PI) / 180;
+    if (-Math.sin(r) * M[2] + Math.cos(r) * M[3] < 0) a += 180;
     return a;
+  }
+
+  // Trapezi e triangoli coi vertici già capovolti (⬓ sul pezzo da solo li
+  // riscrive così): la base maggiore, o il lato orizzontale, va in basso.
+  // Lo stesso pezzo di gomma si legge allora in UNA riga della distinta.
+  function capovolto(specie, contorni) {
+    if (specie !== "trapezoid" && specie !== "triangle") return false;
+    var v = contorni.length === 1 ? _verticiPoligono(contorni[0]) : null;
+    if (!v) return false;
+    var lo = _latiOrizzontali(v);
+    if (specie === "trapezoid") {
+      if (v.length !== 4 || lo.length !== 2) return false;
+      var giu = lo[0].y > lo[1].y ? lo[0] : lo[1],
+        su = giu === lo[0] ? lo[1] : lo[0];
+      return su.l - giu.l > TOLL_ORIZZ;
+    }
+    if (v.length !== 3 || lo.length !== 1) return false;
+    return v.some(function (p) {
+      return p.y - lo[0].y > TOLL_ORIZZ;
+    });
   }
 
   /**
@@ -1724,6 +1747,11 @@
           return trasformaContorno(ct, A);
         }),
         colore: infoColoreFoglia(fg)
+      });
+    }
+    if (out.length === 1 && capovolto(specieDi(o), out[0].contorni)) {
+      out[0].contorni = out[0].contorni.map(function (ct) {
+        return trasformaContorno(ct, [-1, 0, 0, -1, 0, 0]);
       });
     }
     var tutti = [];
@@ -1943,6 +1971,53 @@
     return { foglie: foglie, box: box, compensato: true };
   }
 
+  // Un gruppo si taglia tutto insieme, ogni tessera al suo posto (§4.10). Se
+  // due sue tessere distano meno della compensazione, il taglio dell'una
+  // entra nell'altra: escono più piccole, e la crescita non può rimediare.
+  // Non si scioglie niente: si dice.
+  function gruppoStretto(P, c) {
+    if (!P.gruppo || P.foglie.length < 2 || !(c > 0)) return false;
+    var F = P.foglie.map(function (f) {
+      return {
+        box: scatolaContorni(f.contorni),
+        poly: f.contorni.map(function (ct) {
+          return _poligonale(pezziDi(ct), 16);
+        })
+      };
+    });
+    var lim = c - 1e-4;
+    for (var i = 0; i < F.length; i++)
+      for (var j = i + 1; j < F.length; j++) {
+        var a = F[i].box,
+          b = F[j].box;
+        if (a.x0 - b.x1 >= lim || b.x0 - a.x1 >= lim || a.y0 - b.y1 >= lim || b.y0 - a.y1 >= lim) continue;
+        for (var p = 0; p < F[i].poly.length; p++)
+          for (var q = 0; q < F[j].poly.length; q++) if (_vicini(F[i].poly[p], F[j].poly[q], lim)) return true;
+      }
+    return false;
+  }
+
+  function _distPuntoLato(p, a, b) {
+    var v = _vsub(b, a),
+      L = _vdot(v, v);
+    var t = L > 0 ? _clamp(_vdot(_vsub(p, a), v) / L, 0, 1) : 0;
+    return _vlen(_vsub(p, _vlerp(a, b, t)));
+  }
+
+  function _vicini(A, B, lim) {
+    if (_dentro(A[0], B) || _dentro(B[0], A)) return true;
+    for (var i = 0; i < A.length; i++) {
+      var a = A[i],
+        a2 = A[(i + 1) % A.length];
+      for (var j = 0; j < B.length; j++) {
+        var b = B[j],
+          b2 = B[(j + 1) % B.length];
+        if (_distPuntoLato(a, b, b2) < lim || _distPuntoLato(b, a, a2) < lim || _siTaglianoDavvero(a, a2, b, b2)) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Il cuore: raccoglie, raggruppa, fa crescere, impagina e scrive.
    * Restituisce { files: [{name, content}], pdf, csv, riepilogo }:
@@ -1954,9 +2029,11 @@
   function genera(opzioni) {
     var par = normalizzaParametri(opzioni);
     var rac = raccogli(par);
-    var nonCompensate = 0;
+    var nonCompensate = 0,
+      gruppiStretti = 0;
     rac.pezzi.forEach(function (p) {
       p.taglio = perIlTaglio(p, par);
+      if (gruppoStretto(p, par.compensazione)) gruppiStretti++;
       if (!p.taglio.compensato) nonCompensate++;
     });
     var fam = raggruppa(rac.pezzi);
@@ -2104,6 +2181,8 @@
       fileChiusi: nChiusi,
       fileLinguette: nLinguette,
       nonCompensate: nonCompensate,
+      gruppiStretti: gruppiStretti,
+      base: base,
       senzaLinguetta: Object.keys(senzaLinguetta).length
     };
     // Fetta 3: il PDF, come LISTA DI VOCI in mm (nessun disegno qui: la tela
@@ -2354,8 +2433,25 @@
     quadratoSpuntato: "quadrato spuntato",
     rettangoloSpuntato: "rettangolo spuntato",
     settoreSchiacciato: "settore schiacciato",
-    settoreSagomato: "settore sagomato"
+    settoreSagomato: "settore sagomato",
+    // cantiere «Mano Libera» (B7, Mirko 18/11/2026): le tessere disegnate a mano
+    manoLibera: "a mano libera",
+    manoLiberaCurva: "a mano libera, curva",
+    parallelogramma: "parallelogramma"
   };
+
+  // B7 (Mirko, 18/11/2026): una tessera disegnata a mano (manoLibera.js) si
+  // chiama «a mano libera» con i suoi lati. Lo dice il record in
+  // __shape.manoLibera; spuntata con ✂️ il record resta dentro quello della
+  // spunta (__shape.spunta.forma) e il nome non cambia.
+  function _recordManoLibera(obj) {
+    var sh = obj && obj.__shape;
+    if (!sh || typeof sh !== "object") return null;
+    if (sh.manoLibera && typeof sh.manoLibera === "object") return sh.manoLibera;
+    var sf = sh.spunta && sh.spunta.forma;
+    if (sf && typeof sf === "object" && sf.manoLibera && typeof sf.manoLibera === "object") return sf.manoLibera;
+    return null;
+  }
 
   // B6 (Mirko, 02/11/2026): una tessera spuntata si chiama per quello che
   // era («triangolo spuntato», non «forma libera»). Lo dice il record della
@@ -2405,6 +2501,29 @@
     return (Math.abs(Math.atan2(ux * wy - uy * wx, ux * wx + uy * wy)) * 180) / Math.PI;
   }
 
+  // Quanto pende un rettangolo: null se è dritto (il lato di fianco si
+  // scosta meno di 0,05 mm dalla verticale), sennò la base vera e l'angolo.
+  function _inclinato(o, h) {
+    if (!o || typeof o.calcTransformMatrix !== "function") return null;
+    var M = o.calcTransformMatrix();
+    var ang = _angolo({ x: 0, y: 0 }, { x: M[0], y: M[1] }, { x: M[2], y: M[3] });
+    if (ang > 90) ang = 180 - ang;
+    if (!(ang > 0) || h / Math.tan((ang * Math.PI) / 180) < 0.05) return null;
+    return { base: Math.sqrt(M[0] * M[0] + M[1] * M[1]) * o.width * _pxmm(), pendenza: ang };
+  }
+
+  // Il raggio degli angoli tondi in mm, [orizzontale, verticale]: su una
+  // tessera stirata sono due.
+  function _raggioAngoli(ct) {
+    var da = ct.p0;
+    for (var i = 0; i < ct.segs.length; i++) {
+      var s = ct.segs[i];
+      if (s.t === "C") return [Math.abs(s.p.x - da.x), Math.abs(s.p.y - da.y)];
+      da = s.p;
+    }
+    return [0, 0];
+  }
+
   function formaDi(P) {
     if (P.gruppo) return { forma: "gruppo", extra: { pezzi: P.foglie.length } };
     var f = P.foglie[0];
@@ -2415,7 +2534,14 @@
         return s.t === "C";
       });
     });
-    if (sp === "rect") return { forma: Math.abs(P.w - P.h) < 0.1 ? "quadrato" : "rettangolo", extra: null };
+    if (sp === "rect") {
+      // stirando una selezione di tessere girate un rettangolo si inclina:
+      // non è più un rettangolo, e la sua scatola non è la sua base
+      var inc = _inclinato(f.obj, P.h);
+      if (inc) return { forma: "parallelogramma", extra: inc };
+      // gli angoli tondi: 10 × 10 vivo e 10 × 10 tondo sono due pezzi diversi
+      return { forma: Math.abs(P.w - P.h) < 0.1 ? "quadrato" : "rettangolo", extra: curve ? { raggio: _raggioAngoli(cts[0]) } : null };
+    }
     if (sp === "circle" || sp === "ellipse") return { forma: Math.abs(P.w - P.h) < 0.1 ? "cerchio" : "ellisse", extra: null };
     if (sp === "sector") {
       // l'apertura la dice il modello (sola lettura): è un angolo, non una
@@ -2466,6 +2592,14 @@
       })[0];
       return { forma: "triangolo", extra: { angoli: [_angolo(sx, dx, apice), _angolo(dx, sx, apice)] } };
     }
+    var rml = _recordManoLibera(f.obj);
+    if (rml) {
+      if (curve) {
+        var nl = Number(rml.lati);
+        return { forma: "manoLiberaCurva", extra: nl >= 2 ? { lati: nl } : null };
+      }
+      return { forma: "manoLibera", extra: v ? { lati: v.length } : null };
+    }
     if (curve) return { forma: "formaCurva", extra: null };
     var nsp = v ? _nomeSpuntata(f.obj) : null;
     if (nsp) return { forma: nsp, extra: { lati: v.length } };
@@ -2477,6 +2611,8 @@
   // tessere che nel PDF si leggono uguali si contano insieme.
   function _chiaveExtra(e) {
     if (!e) return "";
+    if (e.raggio) return "r" + Math.round(e.raggio[0] * 10) + "/" + Math.round(e.raggio[1] * 10);
+    if (e.pendenza) return "i" + Math.round(e.base * 10) + "/" + Math.round(e.pendenza);
     if (e.basi) return "b" + Math.round(e.basi[0] * 10) + "/" + Math.round(e.basi[1] * 10);
     if (e.angoli) return "a" + Math.round(e.angoli[0]) + "/" + Math.round(e.angoli[1]);
     if (e.lati) return "l" + e.lati;
@@ -2489,6 +2625,12 @@
 
   function _testoExtra(e) {
     if (!e) return "";
+    if (e.raggio) {
+      var r0 = _num(Math.round(e.raggio[0] * 10) / 10, 1),
+        r1 = _num(Math.round(e.raggio[1] * 10) / 10, 1);
+      return _t("tileSheet.pdf.extra.radius", { r: r0 === r1 ? r0 : r0 + " × " + r1 }, "angoli tondi {r} mm");
+    }
+    if (e.pendenza) return _t("tileSheet.pdf.extra.slant", { b: _num(Math.round(e.base * 10) / 10, 1), a: Math.round(e.pendenza) }, "base {b} mm · angolo {a}°");
     if (e.basi) return _t("tileSheet.pdf.extra.bases", { a: _num(Math.round(e.basi[0] * 10) / 10, 1), b: _num(Math.round(e.basi[1] * 10) / 10, 1) }, "basi {a} / {b} mm");
     if (e.angoli) return _t("tileSheet.pdf.extra.angles", { a: Math.round(e.angoli[0]), b: Math.round(e.angoli[1]) }, "angoli {a}° / {b}°");
     if (e.lati) return _t("tileSheet.pdf.extra.sides", { n: e.lati }, "{n} lati");
@@ -2611,6 +2753,15 @@
     return _t("tileSheet.pdf.date", { d: due(d.getDate()), m: due(d.getMonth() + 1), y: d.getFullYear() }, "{d}/{m}/{y}");
   }
 
+  // la stessa frase nell'anteprima e nel PDF
+  function _testoGruppiStretti(R) {
+    return _t(
+      "tileSheet.modal.preview.tightGroups",
+      { n: R.gruppiStretti, c: _numBreve(R.parametri.compensazione, 2) },
+      "⚠ Gruppi con tessere che si toccano o distano meno di {c} mm: {n}. Tagliate insieme escono più piccole: separa il gruppo prima di creare la tavola."
+    );
+  }
+
   function datiInfo(o) {
     var par = o.par,
       R = o.riepilogo,
@@ -2698,6 +2849,7 @@
     });
     if (R.fuori > 0) D.righe.push({ avviso: true, t: _t("tileSheet.pdf.outOfSize", { n: R.fuori }, "⚠ {n} tessere sono troppo grandi per un A4 con questi margini: non sono nelle tavole né negli SVG, ma sono contate nella distinta.") });
     if (R.nonCompensate > 0) D.righe.push({ avviso: true, t: _t("tileSheet.modal.preview.notGrown", { n: R.nonCompensate }, "⚠ {n} tessere senza compensazione (la forma non si può allargare): nei file restano con la misura vera.") });
+    if (R.gruppiStretti > 0) D.righe.push({ avviso: true, t: _testoGruppiStretti(R) });
     if (R.senzaLinguetta > 0) D.righe.push({ avviso: true, t: _t("tileSheet.modal.preview.noTab", { n: R.senzaLinguetta }, "⚠ {n} tessere senza linguetta (nessun lato dritto abbastanza lungo): nel file con linguette restano chiuse.") });
     var esc = R.escluse.tratti + R.escluse.sfondo + R.escluse.nascoste + R.escluse.nonTagliabili;
     if (esc > 0) D.righe.push({ t: _t("tileSheet.modal.preview.excluded", { n: esc }, "Esclusi {n} oggetti che non sono tessere da tagliare (tratti, acquerello, timbro, sfondo, oggetti nascosti o non tagliabili).") });
@@ -2715,7 +2867,7 @@
     D.notaDistinta = _t(
       "tileSheet.pdf.bom.note",
       null,
-      "Misure VERE della forma con la base orizzontale, al decimo di millimetro: quelle che il laser taglia. L'inspector conta in più un contorno di 1 px che non c'è, quindi può dire qualche decimo in più."
+      "Misure VERE della forma con la base orizzontale, al decimo di millimetro: quelle che il laser taglia."
     );
     D.segue = _t("tileSheet.pdf.band.cont", null, "(segue)");
     D.nomeForma = function (r) {
@@ -3373,6 +3525,7 @@
           "</div>"
       );
     }
+    if (r.gruppiStretti > 0) html.push('<div style="margin-top:4px;color:#ffb347">' + _escapeHtml(_testoGruppiStretti(r)) + "</div>");
     if (r.senzaLinguetta > 0) {
       html.push(
         '<div style="margin-top:4px;color:#ffb347">' +
@@ -3449,6 +3602,20 @@
 
   var _inCorso = false;
 
+  var CODICI_FAMIGLIE = ["rosso", "arancio", "giallo", "lime", "verde", "verdeAcqua", "ciano", "azzurro", "blu", "viola", "rosa", "fucsia", "neutri", "texture", "misti", "senzaColore"];
+
+  // I nomi che le famiglie possono avere nei file, nella lingua di adesso.
+  function _slugFamiglie() {
+    return CODICI_FAMIGLIE.map(function (k) {
+      return slug(_t("tileSheet.family." + k, null, k));
+    }).filter(Boolean);
+  }
+
+  // Qualche nome, non tutti: un avviso di trenta file non si legge.
+  function _elenco(nomi) {
+    return nomi.slice(0, 4).join(", ") + (nomi.length > 4 ? "…" : "");
+  }
+
   async function conferma() {
     if (_inCorso) return;
     var par = leggiParametri();
@@ -3513,7 +3680,16 @@
       var fileTesto = ris.csv ? ris.files.concat([{ name: ris.csv.name, content: ris.csv.content }]) : ris.files;
       var payload = {
         files: fileTesto,
+        // per riconoscere i fogli di una tavola precedente di QUESTO progetto
+        base: ris.riepilogo.base,
+        famiglie: _slugFamiglie(),
+        suffisso: slug(_t("tileSheet.file.tabsSuffix", null, "linguette")) || "linguette",
         testi: {
+          staleDetail: _t(
+            "tileSheet.dialog.staleDetail",
+            null,
+            "Restano anche {n} SVG di una tavola precedente che in questa non ci sono più. Non si toccano, ma non tagliarli:"
+          ),
           title: _t("tileSheet.dialog.title", null, "Scegli la cartella per la tavola delle tessere"),
           overwriteQuestion: _t(
             "tileSheet.dialog.overwriteQuestion",
@@ -3527,11 +3703,33 @@
       if (pdf) payload.pdf = pdf;
       var r = await api.exportTileSheet(payload);
       if (!r) return; // annullato dall'utente
-      if (r.ok) {
+      var falliti = Array.isArray(r.failed) ? r.failed : [],
+        vecchi = Array.isArray(r.stale) ? r.stale : [];
+      var coda = avvisoPdf ? " · " + avvisoPdf : "";
+      if (vecchi.length) {
+        coda +=
+          " · " +
+          _t(
+            "toast.tileSheet.stale",
+            { n: vecchi.length, files: _elenco(vecchi) },
+            "⚠ nella cartella restano {n} SVG di una tavola precedente, non tagliarli: {files}"
+          );
+      }
+      if (falliti.length && r.written && r.written.length) {
+        // un file aperto altrove non deve far credere che tutto sia andato
+        // male, né lasciare accanto agli SVG nuovi un PDF vecchio in silenzio
         _toast(
-          _t("toast.tileSheet.done", { n: r.written.length, dir: r.dir }, "✅ Tavola delle tessere: {n} file creati in {dir}") +
-            (avvisoPdf ? " · " + avvisoPdf : ""),
-          { duration: avvisoPdf ? 9000 : 6000 }
+          _t(
+            "toast.tileSheet.partial",
+            { n: r.written.length, k: falliti.length, files: _elenco(falliti), dir: r.dir },
+            "⚠ Tavola delle tessere: {n} file creati in {dir}, ma {k} no: {files}. Forse sono aperti in un altro programma: chiudili e rifai la tavola."
+          ) + coda,
+          { duration: 15000 }
+        );
+      } else if (r.ok) {
+        _toast(
+          _t("toast.tileSheet.done", { n: r.written.length, dir: r.dir }, "✅ Tavola delle tessere: {n} file creati in {dir}") + coda,
+          { duration: vecchi.length ? 15000 : avvisoPdf ? 9000 : 6000 }
         );
       } else {
         _toast(_t("toast.tileSheet.error", { msg: r.error || "?" }, "❌ Errore tavola: {msg}"), { duration: 6000 });

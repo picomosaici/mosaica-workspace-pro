@@ -134,7 +134,7 @@
             <div id="saveLoaderETA">⌛ —</div>
           </div>
         </div>
-        <div class="loaderNote" id="saveLoaderNote">Non chiudere l'applicazione</div>
+        <div class="loaderNote" id="saveLoaderNote" data-i18n="saveloader.note">Non chiudere l'applicazione</div>
       </div>
     `;
         document.body.appendChild(rootEl);
@@ -572,6 +572,11 @@
                 //   • exportFreehand  → res === false          → cancel
                 //   • exportPDF/PNG/SVG → res == null           → cancel
                 const res = payload ? payload.result : undefined;
+                // un file non scritto (aperto altrove, disco pieno) non è un successo
+                if (res && res.error) {
+                    endFail(res.error);
+                    return;
+                }
                 let canceled = false;
                 if (kind === "saveProject") canceled = !!(res && res.canceled);
                 else if (kind === "exportFreehand") canceled = res === false;

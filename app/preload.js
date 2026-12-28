@@ -139,14 +139,41 @@ contextBridge.exposeInMainWorld("colorAPI", {
 });
 
 /* ===============================
+   🧊 LIBRERIA DEI MODELLI 3D (cantiere «Mano Libera», Fetta 1)
+   ------------------------------------------------------------
+   Importa (anche gli ZIP di Sketchfab), elenca, licenza scritta
+   a mano, cancella. Il modello si carica da file:// (scheda.url).
+================================ */
+contextBridge.exposeInMainWorld("modelliAPI", {
+   list: () => ipcRenderer.invoke("modelli:list"),
+   importDialog: () => ipcRenderer.invoke("modelli:importDialog"),
+   setLicenza: (id, licenza) => ipcRenderer.invoke("modelli:setLicenza", id, licenza || {}),
+   remove: (id) => ipcRenderer.invoke("modelli:delete", id),
+   openFolder: () => ipcRenderer.invoke("modelli:openFolder"),
+   // Fetta 1b: dopo un'esportazione del foglio il main chiede i crediti dei modelli
+   quandoCrediti: (cb) => { ipcRenderer.on("modelli:crediti", (_e, r) => cb(r)); },
+   scriviCrediti: (id, testo) => ipcRenderer.invoke("modelli:scriviCrediti", id, testo)
+});
+
+/* ===============================
    📁 PROJECTS + AUTO-OPEN (Feature B)
 ================================ */
+// La schermata di avvio (ponteAvvio.js): fotografia del foglio, ritorno alla schermata, aggiornamenti.
+contextBridge.exposeInMainWorld("lavoriAPI", {
+   quandoFoto: (cb) => { ipcRenderer.on("lavori:foto", (_e, r) => cb(r)); },
+   foto: (r) => ipcRenderer.send("lavori:foto", r),
+   nuovo: () => ipcRenderer.send("lavori:nuovo"),
+   pronta: () => ipcRenderer.invoke("lavori:pronta"),
+   tornaAvvio: () => ipcRenderer.invoke("lavori:tornaAvvio")
+});
+
 contextBridge.exposeInMainWorld("projectAPI", {
    listProjects: () => ipcRenderer.invoke("projects:list"),
    saveProject: tracked("saveProject", "projects:save"),
    openProjectDialog: () => ipcRenderer.invoke("projects:openDialog"),
 
    // Auto-Open
+   readForResume: (p) => ipcRenderer.invoke("projects:readForResume", p),
    setAutoOpen: (fullPathOrNull) => ipcRenderer.invoke("projects:setAutoOpen", fullPathOrNull),
    getAutoOpen: () => ipcRenderer.invoke("projects:getAutoOpen"),
    tryAutoOpen: () => ipcRenderer.invoke("projects:tryAutoOpen")
@@ -238,6 +265,8 @@ contextBridge.exposeInMainWorld("updaterAPI", {
    getSettings: () => ipcRenderer.invoke("update:get-settings"),
    setSettings: (settings) => ipcRenderer.invoke("update:set-settings", settings),
    fetchLatestRelease: (owner, repo) => ipcRenderer.invoke("update:fetch-latest", owner, repo),
+   findReady: (args) => ipcRenderer.invoke("update:find-ready", args),
+   clearDownloads: () => ipcRenderer.invoke("update:clear-downloads"),
    downloadAsset: (args) => ipcRenderer.invoke("update:download-asset", args),
    cancelDownload: () => ipcRenderer.invoke("update:cancel-download"),
    installAndQuit: (installerPath) => ipcRenderer.invoke("update:install-and-quit", installerPath),

@@ -133,49 +133,50 @@ function __it(key, params, fallback) {
     calibrationTimeoutId: null,
     lastChordExecutedAt: 0,               // ms timestamp ultima esecuzione chord (per evitare double-fire del single)
     lastChordButtons: null,               // Set ultima volta che un chord è scattato
-    auxClickSuppressUntil: 0              // soppressione auxclick dopo mousedown
+    auxClickSuppressUntil: 0,
+    eseguitoAllaPressione: null              // soppressione auxclick dopo mousedown
   };
 
   // ════════════════════════════════════════════════════════════════════
   // AZIONI DISPONIBILI
   // ════════════════════════════════════════════════════════════════════
   const ACTIONS = {
-    none: { label: __it("im.action.none", null, "Nessuna azione"), icon: "⊘", exec: () => {} },
+    none: { i18n: "im.action.none", label: "Nessuna azione", icon: "⊘", exec: () => {} },
 
     undo: {
-      label: __it("im.action.undo", null, "Annulla (Undo)"),
+      i18n: "im.action.undo", label: "Annulla (Undo)",
       icon: "↩️",
       exec: () => clickIfExists("undoBtn") || dispatchKey("z", { ctrlKey: true })
     },
     redo: {
-      label: __it("im.action.redo", null, "Ripeti (Redo)"),
+      i18n: "im.action.redo", label: "Ripeti (Redo)",
       icon: "↪️",
       exec: () => clickIfExists("redoBtn") || dispatchKey("z", { ctrlKey: true, shiftKey: true })
     },
 
     copy: {
-      label: __it("im.action.copy", null, "Copia"),
+      i18n: "im.action.copy", label: "Copia",
       icon: "📋",
       exec: () => (typeof window.copySelected === "function" ? window.copySelected() : null)
     },
     paste: {
-      label: __it("im.action.paste", null, "Incolla"),
+      i18n: "im.action.paste", label: "Incolla",
       icon: "📌",
       exec: () => (typeof window.paste === "function" ? window.paste() : null)
     },
     cut: {
-      label: __it("im.action.cut", null, "Taglia"),
+      i18n: "im.action.cut", label: "Taglia",
       icon: "✂️",
       exec: () => (typeof window.cutSelected === "function" ? window.cutSelected() : null)
     },
     delete: {
-      label: __it("im.action.delete", null, "Elimina selezione"),
+      i18n: "im.action.delete", label: "Elimina selezione",
       icon: "🗑️",
       exec: () => (typeof window.deleteSelected === "function" ? window.deleteSelected() : null)
     },
 
     "zoom-in": {
-      label: __it("im.action.zoomIn", null, "Aumenta lo zoom"),
+      i18n: "im.action.zoomIn", label: "Aumenta lo zoom",
       icon: "🔍➕",
       exec: () => {
         if (typeof window.zoomByFactor === "function") {
@@ -184,7 +185,7 @@ function __it(key, params, fallback) {
       }
     },
     "zoom-out": {
-      label: __it("im.action.zoomOut", null, "Riduci lo zoom"),
+      i18n: "im.action.zoomOut", label: "Riduci lo zoom",
       icon: "🔍➖",
       exec: () => {
         if (typeof window.zoomByFactor === "function") {
@@ -193,36 +194,36 @@ function __it(key, params, fallback) {
       }
     },
     "zoom-reset": {
-      label: __it("im.action.zoomReset", null, "Azzera lo zoom"),
+      i18n: "im.action.zoomReset", label: "Azzera lo zoom",
       icon: "🔍⤾",
       exec: () => {
         if (typeof window.resetZoomAndPan === "function") window.resetZoomAndPan();
       }
     },
 
-    "toggle-lasso": { label: __it("im.action.toggleLasso", null, "Toggle Lazo"), icon: "⭕", exec: () => clickIfExists("lassoSelectBtn") },
-    "toggle-freehand": { label: __it("im.action.toggleFreehand", null, "Toggle Penna"), icon: "✏️", exec: () => clickIfExists("freehandBtn") },
-    "toggle-watercolor": { label: __it("im.action.toggleWatercolor", null, "Toggle Acquerello"), icon: "💧", exec: () => clickIfExists("watercolorBtn") },
-    "toggle-eraser": { label: __it("im.action.toggleEraser", null, "Toggle Gomma"), icon: "🧼", exec: () => clickIfExists("eraserBtn") },
-    "toggle-select-tool": { label: __it("im.action.toggleSelectTool", null, "Strumento Selezione"), icon: "🖱️", exec: () => clickIfExists("selectToolBtn") },
+    "toggle-lasso": { i18n: "im.action.toggleLasso", label: "Toggle Lazo", icon: "⭕", exec: () => clickIfExists("lassoSelectBtn") },
+    "toggle-freehand": { i18n: "im.action.toggleFreehand", label: "Toggle Penna", icon: "✏️", exec: () => clickIfExists("freehandBtn") },
+    "toggle-watercolor": { i18n: "im.action.toggleWatercolor", label: "Toggle Acquerello", icon: "💧", exec: () => clickIfExists("watercolorBtn") },
+    "toggle-eraser": { i18n: "im.action.toggleEraser", label: "Toggle Gomma", icon: "🧼", exec: () => clickIfExists("eraserBtn") },
+    "toggle-select-tool": { i18n: "im.action.toggleSelectTool", label: "Strumento Selezione", icon: "🖱️", exec: () => clickIfExists("selectToolBtn") },
 
     "pan-canvas": {
-      label: __it("im.action.panCanvas", null, "Pan canvas (tieni premuto)"),
+      i18n: "im.action.panCanvas", label: "Pan canvas (tieni premuto)",
       icon: "✋",
       exec: (e) => activateHoldPan(e)
     },
 
     "double-click": {
-      label: __it("im.action.doubleClick", null, "Doppio click"),
+      i18n: "im.action.doubleClick", label: "Doppio click",
       icon: "⚡",
       exec: (e) => simulateDoubleClickAt(e)
     },
 
-    "save-project": { label: __it("im.action.saveProject", null, "Salva progetto"), icon: "💾", exec: () => clickIfExists("saveProjectBtn") },
-    "open-project": { label: __it("im.action.openProject", null, "Apri progetto"), icon: "📂", exec: () => clickIfExists("openProjectBtn") },
+    "save-project": { i18n: "im.action.saveProject", label: "Salva progetto", icon: "💾", exec: () => clickIfExists("saveProjectBtn") },
+    "open-project": { i18n: "im.action.openProject", label: "Apri progetto", icon: "📂", exec: () => clickIfExists("openProjectBtn") },
 
     "deselect-all": {
-      label: __it("im.action.deselectAll", null, "Deseleziona tutto"),
+      i18n: "im.action.deselectAll", label: "Deseleziona tutto",
       icon: "❎",
       exec: () => {
         if (window.canvas) {
@@ -234,7 +235,7 @@ function __it(key, params, fallback) {
     },
 
     "duplicate-selection": {
-      label: __it("im.action.duplicateSelection", null, "Duplica selezione"),
+      i18n: "im.action.duplicateSelection", label: "Duplica selezione",
       icon: "🧬",
       exec: async () => {
         if (typeof window.copySelected === "function" && typeof window.paste === "function") {
@@ -393,7 +394,10 @@ function __it(key, params, fallback) {
     target.dispatchEvent(dbl);
   }
 
+  // (Caccia ai bug, 24/12/2026) Accendeva solo la bandiera: compariva «Pan canvas
+  // attivo» e il foglio non si muoveva. Il pan vero lo fa renderer.js.
   function activateHoldPan(e) {
+    if (typeof window.avviaPanTenuto === "function") window.avviaPanTenuto(e);
     window.isAltPanning = true;
     if (typeof window.flashToast === "function") window.flashToast(__it("im.toast.panActive", null, "✋ Pan canvas attivo"));
     const release = () => {
@@ -414,9 +418,13 @@ function __it(key, params, fallback) {
     );
   }
 
+  // Le etichette si traducono quando servono: alla partenza di questo file la
+  // lingua non è ancora arrivata, e in inglese l'elenco restava in italiano.
+  function etichetta(a) { return a && a.i18n ? __it(a.i18n, null, a.label) : (a && a.label) || ""; }
+
   function getActionLabel(actionKey) {
     const a = ACTIONS[actionKey];
-    return a ? `${a.icon} ${a.label}` : actionKey;
+    return a ? `${a.icon} ${etichetta(a)}` : actionKey;
   }
 
   function buttonName(code) {
@@ -481,6 +489,8 @@ function __it(key, params, fallback) {
     if (t === document.body || t === document.documentElement) return false;
     // Durante calibrazione: i controlli interni del nostro modale non bloccano
     if (isCalibrating() && t.closest && t.closest("[data-im-modal]")) return false;
+    // un cursore o una casella col fuoco non è «qualcuno che scrive»
+    if (typeof window.fuocoDellaTastiera === "function") return window.fuocoDellaTastiera() === "testo";
     const tag = t.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
     if (t.isContentEditable) return true;
@@ -532,6 +542,8 @@ function __it(key, params, fallback) {
   // ════════════════════════════════════════════════════════════════════
   function executeAction(actionKey, originatingEvent) {
     if (!actionKey || actionKey === "none") return;
+    // con una finestra aperta il mosaico sotto non si tocca
+    if (typeof window.finestraAperta === "function" && window.finestraAperta()) return;
     const action = ACTIONS[actionKey];
     if (!action || typeof action.exec !== "function") {
       warn("azione sconosciuta:", actionKey);
@@ -575,7 +587,17 @@ function __it(key, params, fallback) {
   // ════════════════════════════════════════════════════════════════════
   // MOUSE EVENT HANDLERS
   // ════════════════════════════════════════════════════════════════════
+  // (26/12/2026) Fabric conosce solo sinistro, rotella e destro: i tasti laterali
+  // (3 e 4) li prende per il SINISTRO, quindi agganciavano la tessera sotto il
+  // mouse e la spostavano, o a penna accesa lasciavano un segno. Come fa già
+  // Alt+trascina, la pressione si ferma prima che arrivi al foglio.
+  function nonCliccareIlFoglio(e) {
+    if (!window.canvas || e.target !== window.canvas.upperCanvasEl) return;
+    try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+  }
+
   function onMouseDownCapture(e) {
+    if (e.button === 3 || e.button === 4) nonCliccareIlFoglio(e);
     if (!prefs.enabled) {
       dbg("mousedown btn=" + e.button + " ignorato (prefs.enabled=false)");
       return;
@@ -589,18 +611,24 @@ function __it(key, params, fallback) {
     if (btn < 0) return;
 
     // Per X1/X2 (button 3/4) preveniamo il default per evitare la navigation
-    // history di Electron quando c'è un mapping attivo.
-    if ((btn === 3 || btn === 4) && hasAnyMappingForButton(btn)) {
+    // history di Electron quando c'è un mapping attivo. Per la rotella (button 1)
+    // si ferma lo «scorrimento automatico» di Windows (25/12/2026).
+    if ((btn === 1 || btn === 3 || btn === 4) && hasAnyMappingForButton(btn)) {
       try { e.preventDefault(); } catch (_) {}
     }
 
+    dimenticaTastiLasciati(e);
     STATE.heldButtons.add(btn);
+    // il mousedown è arrivato: per questo tasto l'auxclick di riserva non serve
+    if (btn === 3 || btn === 4) STATE.eseguitoAllaPressione = btn;
     dbg("mousedown btn=" + btn + " held=[" + [...STATE.heldButtons].join(",") + "]");
 
     // ── 1) Match CHORD (priorità massima)
     const chord = findChordMatch(STATE.heldButtons);
     if (chord) {
       cancelPendingSingle();
+      // il pan parte subito (vedi sotto): se poi la combinazione si completa, si ferma
+      if (typeof window.fermaPanTenuto === "function") window.fermaPanTenuto();
       STATE.lastChordExecutedAt = Date.now();
       STATE.lastChordButtons = new Set(STATE.heldButtons);
       try {
@@ -633,7 +661,13 @@ function __it(key, params, fallback) {
       return;
     }
 
-    if (prefs.chordDelayMs > 0 && chordCouldMatchWithMore(STATE.heldButtons)) {
+    // il pan muove solo il foglio, da qualunque tasto parta
+    if (singleAction === "pan-canvas") nonCliccareIlFoglio(e);
+
+    // (25/12/2026) Il pan «tieni premuto» non si rimanda mai: aspettando la
+    // combinazione, un gesto svelto finiva prima che il pan partisse, e poi il
+    // foglio restava attaccato al mouse a tasto lasciato.
+    if (singleAction !== "pan-canvas" && prefs.chordDelayMs > 0 && chordCouldMatchWithMore(STATE.heldButtons)) {
       dbg("single deferred (chord potenziale): btn=" + btn + " action=" + singleAction);
       schedulePendingSingle(btn, singleAction, e);
     } else {
@@ -642,6 +676,17 @@ function __it(key, params, fallback) {
       }
       dbg("single immediate: btn=" + btn + " action=" + singleAction);
       executeAction(singleAction, e);
+    }
+  }
+
+  // (25/12/2026) Un rilascio può non arrivare mai (il menu a tendina di Windows se
+  // lo prende, o si lascia il tasto fuori dalla finestra): quel tasto restava
+  // «giù» e faceva scattare le combinazioni da solo. `buttons` dice quelli veri.
+  const BIT_DEL_TASTO = { 0: 1, 1: 4, 2: 2, 3: 8, 4: 16 };
+  function dimenticaTastiLasciati(e) {
+    if (typeof e.buttons !== "number") return;
+    for (const b of [...STATE.heldButtons]) {
+      if (BIT_DEL_TASTO[b] && !(e.buttons & BIT_DEL_TASTO[b])) STATE.heldButtons.delete(b);
     }
   }
 
@@ -661,6 +706,10 @@ function __it(key, params, fallback) {
     if (!prefs.enabled) return;
     const btn = e.button;
     if (btn !== 3 && btn !== 4) return;
+    // (Caccia ai bug, 24/12/2026) L'auxclick arriva al RILASCIO: con i soli 80 ms
+    // di pausa un clic appena più lento annullava DUE volte. Ora vale quello che
+    // è successo alla pressione: se l'azione è già partita, qui non si rifà.
+    if (STATE.eseguitoAllaPressione === btn) { STATE.eseguitoAllaPressione = null; return; }
     if (STATE.auxClickSuppressUntil && Date.now() < STATE.auxClickSuppressUntil) return;
 
     if (isCalibrating()) {
@@ -789,6 +838,7 @@ function __it(key, params, fallback) {
       }
     }
     
+    if (typeof window.finestraAperta === "function" && window.finestraAperta()) return;
     if (isInputFocused()) {
       dbg("keydown key='" + e.key + "' ignorato (isInputFocused)");
       return;
@@ -1538,7 +1588,7 @@ function __it(key, params, fallback) {
     for (const key of Object.keys(ACTIONS)) {
       const a = ACTIONS[key];
       const sel = key === currentAction ? "selected" : "";
-      html += `<option value="${escapeHTML(key)}" ${sel}>${escapeHTML(a.icon + " " + a.label)}</option>`;
+      html += `<option value="${escapeHTML(key)}" ${sel}>${escapeHTML(a.icon + " " + etichetta(a))}</option>`;
     }
     return html;
   }
@@ -1789,7 +1839,7 @@ function __it(key, params, fallback) {
     getPrefs: () => JSON.parse(JSON.stringify(prefs)),
     savePrefs,
     setEnabled: (b) => { prefs.enabled = !!b; savePrefs(); },
-    listActions: () => Object.keys(ACTIONS).map((k) => ({ key: k, label: ACTIONS[k].label, icon: ACTIONS[k].icon })),
+    listActions: () => Object.keys(ACTIONS).map((k) => ({ key: k, label: etichetta(ACTIONS[k]), icon: ACTIONS[k].icon })),
     executeAction,
     debug: (b) => { DEBUG = !!b; console.log("[InputMapping] DEBUG =", DEBUG); return DEBUG; },
     diagnose: () => {

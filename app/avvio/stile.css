@@ -1,0 +1,157 @@
+@font-face { font-family: "Marcellus"; src: url("caratteri/marcellus.woff2") format("woff2"); }
+@font-face { font-family: "Alegreya Sans"; src: url("caratteri/alegreya-sans-400.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Alegreya Sans"; src: url("caratteri/alegreya-sans-700.woff2") format("woff2"); font-weight: 700; }
+
+:root {
+  --notte: #101b45;      /* la lastra */
+  --lapis: #20367c;
+  --oro: #e3b23c;
+  --osso: #efe6d0;
+  --turchese: #5fb9b8;
+  --cinabro: #e8806a;
+  --velo: #b9bfd8;       /* testo secondario: 9:1 sulla lastra */
+  --stretta: 480px;      /* uguale a LASTRA in mosaico.js */
+  --larga: min(860px, calc(100vw - 190px));
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--notte); color: var(--osso); font: 400 17px/1.4 "Alegreya Sans", "Segoe UI", sans-serif; user-select: none; }
+#presa { position: fixed; inset: 0 0 auto 0; height: 34px; -webkit-app-region: drag; z-index: 5; }
+#mosaico { position: fixed; left: 0; top: 0; transition: transform 0.38s cubic-bezier(0.3, 0.8, 0.3, 1); }
+body.largo #mosaico { transform: translateX(calc((var(--stretta) - var(--larga)) / 2)); } /* il medaglione resta in mezzo a quello che si vede */
+/* a schermo intero Windows toglie i suoi pulsanti: ci sono questi */
+#finestra { display: none; position: fixed; right: 14px; top: 12px; z-index: 6; gap: 4px; }
+body.intero #finestra { display: flex; }
+body.intero #presa { display: none; }
+#finestra button { width: 38px; height: 32px; padding: 0; background: transparent; color: var(--velo); font-size: 18px; }
+#finestra button:hover { background: var(--lapis); color: var(--osso); }
+
+#lastra { position: fixed; right: 0; top: 0; bottom: 0; width: var(--stretta); padding: 46px 36px 24px 50px; display: flex; flex-direction: column; background: var(--notte); transition: width 0.38s cubic-bezier(0.3, 0.8, 0.3, 1); }
+body.largo #lastra { width: var(--larga); }
+#cornice { position: absolute; left: 0; top: 0; width: 17px; }
+header { display: flex; align-items: baseline; gap: 14px; }
+h1 { margin: 0; font: 400 46px/1 "Marcellus", serif; letter-spacing: -0.01em; }
+#versione { margin: 0; color: var(--velo); }
+h2 { margin: 0; font: 400 27px/1.15 "Marcellus", serif; outline: none; }
+h3 { margin: 22px 0 2px; font: 400 21px/1.2 "Marcellus", serif; }
+h4 { margin: 18px 0 4px; font-size: 17px; }
+#corpo > :first-child > h3:first-child { margin-top: 0; }
+
+/* ── l'inizio ── */
+#inizio { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; scrollbar-width: none; margin: 18px -16px 0; padding: 0 16px; }
+#benvenuto { margin: 0 0 12px; font-size: 19px; }
+#voci { position: relative; outline: none; margin: 0 -16px; flex: none; }
+.voce { display: flex; align-items: center; height: 34px; padding: 0 14px 0 40px; font-size: 19px; cursor: pointer; }
+.voce[aria-selected="true"] { color: var(--oro); font-weight: 700; }
+.ultimo { display: flex; gap: 16px; align-items: center; margin: 3px 16px 10px; padding: 10px; background: var(--lapis); cursor: pointer; }
+.ultimo .mini { width: 96px; height: 96px; }
+.ultimo[aria-selected="true"] { outline: 2px solid var(--oro); }
+.detto { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.ultimo b { color: var(--oro); }
+.ultimo .nome { font: 400 23px/1.2 "Marcellus", serif; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.ultimo .poi { color: var(--velo); }
+/* la tessera d'oro che segna la voce scelta */
+#segno { position: absolute; left: 15px; top: 0; width: 13px; height: 13px; background: var(--oro); transition: transform 0.18s cubic-bezier(0.3, 0.9, 0.4, 1); pointer-events: none; }
+#voci:focus-visible .voce[aria-selected="true"] { outline: 2px solid var(--oro); outline-offset: -3px; }
+#spiega { margin: 10px 0 0; min-height: 2.8em; color: var(--velo); flex: none; }
+#recenti { margin-top: 12px; flex: none; }
+#recenti h2 { font-size: 19px; margin-bottom: 8px; }
+.fila { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.recente { padding: 6px; background: transparent; font-weight: 400; line-height: 1.2; min-width: 0; }
+.recente .mini { width: 100%; height: 70px; }
+.recente span:last-child { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.3; }
+#conto { margin: auto 0 0; min-height: 1.4em; padding-top: 8px; flex: none; }
+@media (max-height: 795px) { #recenti { display: none; } } /* restano in «Progetti» */
+
+/* la miniatura: il foglio intero, mai tagliato */
+.mini { display: flex; align-items: center; justify-content: center; flex: none; }
+.mini img, .mini i { max-width: 100%; max-height: 100%; display: block; background: var(--osso); }
+.mini i { opacity: 0.28; } .mini i.alto { height: 100%; } .mini i.largo { width: 100%; }
+
+/* ── le schermate ── */
+#vista { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 20px; }
+#testa { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 14px; }
+#attrezzi { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+#corpo { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--lapis) transparent; margin: 0 -6px; padding: 3px 6px; }
+#corpo p { margin: 0 0 12px; max-width: 68ch; }
+#corpo p.sotto { color: var(--velo); margin-bottom: 8px; }
+#corpo p.vuoto { font-size: 19px; max-width: 44ch; margin-top: 12px; }
+#avviso { margin: 10px 0 0; min-height: 1.4em; }
+#piede { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding-top: 10px; }
+#piede button { padding: 11px 11px; }
+#piede input { flex: 1; min-width: 200px; }
+.suggerimento { color: var(--velo); margin-left: 8px; }
+button { font: 700 17px/1 "Alegreya Sans", sans-serif; padding: 11px 14px; border: 0; border-radius: 2px; background: var(--lapis); color: var(--osso); cursor: pointer; }
+button:hover { background: #2c469a; }
+button.primo { background: var(--oro); color: #1c1505; }
+button.primo:hover { background: #f0c659; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--osso); outline-offset: 1px; }
+.filtro { padding: 8px 11px; font-weight: 400; }
+.filtro[aria-pressed="true"] { background: var(--osso); color: var(--notte); font-weight: 700; }
+input[type="search"], input[type="text"] { font: inherit; color: var(--osso); background: #0b1230; border: 1px solid #5a6bb0; border-radius: 2px; padding: 6px 10px; user-select: text; }
+input::placeholder { color: var(--velo); }
+
+.griglia { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 12px; }
+.scheda { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 10px; text-align: left; font-weight: 400; line-height: 1.3; min-width: 0; }
+.scheda .mini { width: 100%; height: 132px; margin-bottom: 9px; }
+.scheda b { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scheda span:not(.mini), .riga .detto span { color: var(--velo); font-size: 16px; }
+.scheda[aria-pressed="true"], .riga[aria-pressed="true"] { outline: 2px solid var(--oro); outline-offset: 0; }
+.manca .mini, .manca b { opacity: 0.55; }
+.chiodo { position: absolute; right: 9px; top: 9px; width: 13px; height: 13px; background: var(--oro); transform: rotate(7deg); }
+.dove { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#corpo p.dove { max-width: none; user-select: text; }
+.mini.collage { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 6px; }
+.mini.collage > * { margin: auto; min-width: 0; min-height: 0; } .mini.collage img { max-height: 63px; }
+.mini.collage > :only-child { grid-column: 1 / -1; max-height: 132px; }
+/* la cartella, in due tessere */
+.cartellina { display: block; flex: none; width: 46px; height: 34px; margin-top: 7px; background: var(--oro) !important; opacity: 1 !important; position: relative; }
+.cartellina::before { content: ""; position: absolute; left: 0; top: -7px; width: 21px; height: 9px; background: var(--oro); }
+.cartellina::after { content: ""; position: absolute; left: 6px; right: 6px; top: 9px; height: 6px; background: var(--notte); opacity: 0.35; }
+.collage > .cartellina:only-child { margin: auto; transform: scale(1.7); }
+.scheda.piccola { flex-direction: row; align-items: center; gap: 12px; }
+.scheda.piccola .detto { flex: 1; } .scheda.piccola .detto span { color: var(--velo); font-size: 16px; }
+.mini.anteprima .tipo { opacity: 1; width: auto; min-width: 72px; }
+.tipo.jpg, .tipo.csv { background: var(--osso); }
+.mini.anteprima img { background: #fff; }
+.dentro h3:first-of-type { margin-top: 4px; } .dentro h3 + .griglia { margin-top: 8px; }
+.righe { display: grid; gap: 6px; }
+.riga { display: flex; align-items: center; gap: 14px; padding: 8px 12px; text-align: left; font-weight: 400; line-height: 1.3; min-width: 0; }
+.riga .mini { width: 52px; height: 52px; }
+.riga .detto span, .riga .detto b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tipo { flex: none; width: 92px; padding: 5px 6px; text-align: center; font-style: normal; font-size: 15px; line-height: 1.2; color: #0b1230; background: var(--osso); }
+.tipo.tavola { background: var(--oro); } .tipo.pdf { background: var(--cinabro); } .tipo.stampa { background: #f0a994; } .tipo.svg { background: var(--turchese); } .tipo.linee { background: #a9dbd6; }
+
+.esiti { margin: 0 0 18px; }
+.esiti div { display: grid; grid-template-columns: 14px 1fr; column-gap: 12px; margin-bottom: 11px; }
+.esiti i { width: 12px; height: 12px; margin-top: 6px; background: var(--turchese); }
+.esiti .occhio i { background: var(--oro); transform: rotate(45deg); }
+.esiti dt { font-weight: 700; }
+.esiti dd { margin: 0; grid-column: 2; color: var(--velo); overflow-wrap: anywhere; user-select: text; }
+.lista { display: grid; gap: 8px; }
+.lista > button { text-align: left; font-weight: 400; line-height: 1.25; }
+.lista > button b { display: block; } .lista > button span { color: var(--velo); }
+.coppia { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.novita ul { margin: 0; padding-left: 20px; max-width: 72ch; } .novita li { margin-bottom: 6px; } .novita li::marker { color: var(--oro); content: "▪ "; }
+
+fieldset { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+label { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; cursor: pointer; }
+label small { display: block; font-size: 16px; color: var(--velo); }
+fieldset.fila { display: block; } fieldset.fila div { display: flex; gap: 22px; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--oro); width: 17px; height: 17px; margin: 3px 0 0; flex: none; }
+
+#pista { display: block; width: 100%; height: clamp(170px, 32vh, 300px); background: var(--lapis); cursor: crosshair; touch-action: none; }
+.spie { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0; padding: 0; color: var(--velo); }
+.spie li { display: flex; align-items: center; gap: 8px; }
+.spie i { width: 12px; height: 12px; border: 2px solid #5a6bb0; }
+.spie .acceso { color: var(--osso); } .spie .acceso i { background: var(--turchese); border-color: var(--turchese); }
+.misure { display: grid; grid-template-columns: auto 1fr 64px auto 30px 64px; align-items: center; gap: 12px; margin-top: 14px; }
+.barra { height: 13px; background: #0b1230; } .barra i { display: block; height: 100%; width: 0; background: var(--oro); }
+.quadrante { width: 30px; height: 30px; border: 2px solid #5a6bb0; border-radius: 50%; position: relative; }
+.quadrante i { position: absolute; left: 12px; top: 12px; width: 14px; height: 2px; background: var(--oro); transform-origin: 1px 1px; transform: scaleX(0); }
+#verdetto { min-height: 4.4em; margin-bottom: 8px; max-width: 68ch; }
+#verdetto b { display: block; font-size: 19px; margin-bottom: 2px; }
+.male-t { color: var(--cinabro); } .bene-t { color: var(--turchese); } .oro-t { color: var(--oro); }
+body.parte #lastra { cursor: progress; }
+@media (prefers-reduced-motion: reduce) { #mosaico, #lastra, #segno { transition: none; } }

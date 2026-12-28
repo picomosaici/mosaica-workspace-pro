@@ -1,4 +1,143 @@
 ------------------------------------------------------------
+Versione 12.2026  (Dicembre 2026)
+------------------------------------------------------------
+
+NOVITA':
+  + Scena 3D (il cubetto nella barra degli strumenti):
+    importi modelli 3D (glTF/GLB, OBJ, STL, FBX, o lo ZIP
+    di Sketchfab e Poly Haven), li metti in posa sul
+    foglio, scegli orizzonte, punto di fuga, luce e stile,
+    e "Fissa sfondo" li fotografa a 300 dpi come sfondo del
+    mosaico. La scena resta nel progetto e si puo'
+    rifissare quando si vuole
+  + Libreria di base: 79 modelli pronti per il mosaico
+    (solidi, vasi, colonne, archi, muri, volte e cupole,
+    scale, pavimenti e tetti, acqua e giardino, costruzioni
+    pronte, piramidi di Giza), con i filari di tessere gia'
+    disegnati. Sono in metri veri e in proporzione fra
+    loro, si accostano da soli e hanno la calamita. Liberi
+    (CC0), anche per mosaici in vendita
+  + Licenze e crediti dei modelli importati: Mosaica le
+    legge, le ricorda e avvisa. Accanto a PNG, PDF e file
+    per la stampa nasce il file _crediti.txt quando le
+    licenze lo chiedono
+  + Tessera a mano: disegni il contorno con la penna o col
+    mouse (spigoli, punti morbidi, mano libera) e diventa
+    una tessera vera, con colore, texture e famiglia
+    fantasma di quella scelta. Va nella Tavola delle
+    Tessere come le altre
+  + Aiuti dalla scena per la tessera a mano: sopra un
+    modello fissato le tessere vengono gia' di scorcio.
+    Quadratino sotto la penna, timbro "Una" e "Fila" con
+    misura e fuga in mm, e "Raddrizza sulla superficie"
+  + Schermata di avvio: i progetti con la miniatura
+    (rinomina, duplica, fissa in alto, Cestino), le
+    cartelle coi mosaici cercate sui dischi, il recupero
+    del lavoro, le esportazioni fatte, la prova di mouse e
+    penna. Si puo' spegnere
+  + Miscela dei colori, dalla ruota: fino a 8 colori con le
+    loro parti, come le tempere o come tessere viste da
+    lontano; "Trova la ricetta" di un colore; vaschette
+    tue; il colore in stampa
+  + Colore di una tessera vera con la webcam (o col
+    telefono usato come webcam), con la presa del bianco.
+    L'immagine non si salva e non si manda da nessuna parte
+
+CORREZIONI:
+  [Impostazioni e progetti]
+  * Nell'app installata la calibrazione dello schermo, la
+    sensibilita' del lazo, il timbro, la lente e il
+    pennello selezione non si salvavano mai: a ogni avvio
+    tornavano quelle di fabbrica. Ora si ricordano
+    (calibrazione.json nella cartella dei dati). La prima
+    volta vanno rimesse
+  * Ctrl+Z su un progetto appena aperto, o subito dopo una
+    modifica, poteva svuotare il foglio
+  * Un salvataggio fallito toglieva l'immagine di sfondo;
+    il disco pieno poteva troncare il progetto. Ora il file
+    buono non si tocca finche' il nuovo non e' scritto, e
+    accanto restano le ultime due copie (.bak1, .bak2)
+  * Aprire un file che non e' un progetto svuotava il
+    foglio
+  * Cambiando lingua si perdeva il lavoro non salvato
+  * L'autosalvataggio non si accorgeva di colore, texture,
+    specchio, frecce, lucchetto e perimetro
+  * Le misure si arrotondavano un po' a ogni salvataggio;
+    con un'altra calibrazione settori e trapezi riaprivano
+    di un'altra misura; i settori specchiati tornavano
+    com'erano
+  [Tessere]
+  * L'Ispettore segnava 10,3 mm per una tessera da 10: ora
+    le misure sono quelle vere, e quello che si scrive e'
+    quello che esce
+  * Inizio e Fine curvatura funzionano anche sui mezzi
+    cerchi
+  * Le tessere col lucchetto non si muovono piu' con
+    frecce, misure, specchio, cursori e selezione multipla
+  * Cambia forma non ingrandisce e non sposta piu' la
+    tessera
+  * Copia, duplica e separa di selezioni girate, scalate o
+    specchiate: le tessere restano al loro posto e della
+    loro forma
+  * Le texture dentro i gruppi non diventano piu' grigie
+  * Un passo di Ctrl+Z per ogni comando: niente piu'
+    doppioni
+  * Palladiana: le forme inserite non si spostano piu' fra
+    loro (fino a 8 mm)
+  [Mouse, penna e tastiera]
+  * I tasti laterali del mouse non agganciano piu' la
+    tessera sotto; "Pan (tieni premuto)" funziona su mouse
+    e penna; il foglio non resta piu' attaccato al
+    puntatore
+  * Un tasto della penna non fa piu' partire l'azione tre
+    volte; dopo il perimetro o Alt+Tab la penna non resta
+    piu' muta
+  * Con una finestra aperta Canc, frecce e Ctrl+Z non
+    toccano piu' le tessere sotto; dopo un cursore le
+    scorciatoie tornano vive
+  [Esportazioni e Tavola delle Tessere]
+  * Tavola: "Solo le selezionate" con la selezione stirata
+    o ribaltata faceva misure sbagliate nella distinta
+  * Tavola: angoli tondi e parallelogrammi hanno la loro
+    riga; avviso se le tessere di un gruppo si toccano, o
+    se nella cartella restano SVG vecchi
+  * Se il PDF o la distinta sono aperti in un altro
+    programma, Mosaica dice quale file non ha scritto e
+    scrive gli altri
+  * SVG solo contorni: i gruppi uscivano pieni, e il
+    contorno era spostato di 0,2 mm. PDF in orizzontale: la
+    carta copriva mezzo foglio
+  [Aggiornamenti, prova di stampa e interfaccia]
+  * Il download riprende da dove si era fermato, e
+    "Installa piu' tardi" ripropone l'installer gia'
+    scaricato. Si lancia solo il file con l'impronta
+    SHA-256 giusta
+  * Prova di stampa: si spegne sempre al primo clic, e il
+    velo torna da solo se la scheda video si riavvia
+  * Molti testi rimasti in italiano nell'interfaccia
+    inglese
+  * Finestra bassa: i pulsanti della barra degli strumenti
+    si schiacciavano e gli ultimi sparivano. Ora la barra
+    scorre, come quella delle texture
+
+NOTE TECNICHE:
+  - Versione interna: 12.2026.0
+  - Guida utente IT ed EN aggiornate: capitoli nuovi "La
+    schermata di avvio", "Scena 3D", "Tessera a mano"; la
+    miscela e la webcam nel capitolo "Colore e stampa"
+  - Dentro l'app: three.js 0.187.0 (MIT) con fflate (MIT) e
+    Draco (Apache 2.0); le licenze sono in app/libs/three
+  - L'installer pesa qualche MB in piu' per la Scena 3D e
+    la libreria di base
+  - I progetti salvati con le versioni precedenti si aprono
+    normalmente. Un progetto con la Scena 3D aperto con una
+    versione vecchia mostra lo sfondo fissato, ma se lo si
+    risalva li' la scena si perde
+  - Chi aggiorna dalla 11.2026 scarica questa versione
+    ancora col vecchio sistema: le migliorie al download
+    valgono dalla prossima
+
+------------------------------------------------------------
 Versione 11.2026  (Novembre 2026)
 ------------------------------------------------------------
 

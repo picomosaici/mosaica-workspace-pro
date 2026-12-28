@@ -153,7 +153,11 @@
     let html = md
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+    // I tasti: è l'unico HTML che si lascia passare
+    html = html.replace(/&lt;(\/?)kbd&gt;/gi, "<$1kbd>");
 
     // Headings ## / ### / #
     html = html.replace(/^### (.+)$/gm, "<h4>$1</h4>");
@@ -170,6 +174,12 @@
     // Liste puntate (- o *)
     html = html.replace(/^[ \t]*[-*] +(.+)$/gm, "<li>$1</li>");
     html = html.replace(/(?:<li>.*<\/li>\s*)+/g, (block) => `<ul>${block}</ul>`);
+
+    // Elenchi numerati e consigli (> …)
+    html = html.replace(/(?:^[ \t]*\d+[.)] +.+$\n?)+/gm, (block) =>
+      "<ol>" + block.trim().split("\n").map((l) => "<li>" + l.replace(/^[ \t]*\d+[.)] +/, "") + "</li>").join("") + "</ol>\n\n");
+    html = html.replace(/(?:^&gt; ?.*$\n?)+/gm, (block) =>
+      "<blockquote>" + block.trim().split("\n").map((l) => l.replace(/^&gt; ?/, "")).join("<br>") + "</blockquote>\n\n");
 
     // Link [testo](url) — autorizziamo solo http(s)
     html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
@@ -284,6 +294,15 @@
         font-family: ui-monospace,Consolas,monospace; font-size: 12.5px;
       }
       #updateModal .upd-notes-wrap a { color: #7eb8ff; }
+      #updateModal .upd-notes-wrap ol { margin: 6px 0; padding-left: 22px; }
+      #updateModal .upd-notes-wrap blockquote {
+        margin: 8px 0; padding: 6px 12px;
+        background: rgba(255,255,255,0.05); border-radius: 6px;
+      }
+      #updateModal .upd-notes-wrap kbd {
+        padding: 0 5px; border: 1px solid rgba(255,255,255,0.25);
+        border-radius: 4px; font: inherit; font-size: 12.5px;
+      }
 
       #updateModal .upd-spinner {
         margin: 16px auto 8px;
@@ -513,7 +532,7 @@
         <!-- Stato: download completato, pronto a installare -->
         <div class="upd-section s-ready">
           <div class="upd-status-msg ok" style="font-size:15px;">
-            ✅ ${_t("update.modal.readyLine1", null, "Download completato.")}
+            ✅ <span data-upd-ready-msg>${_t("update.modal.readyLine1", null, "Download completato.")}</span>
           </div>
           <div class="upd-status-msg" style="padding-top:0;">
             ${_t("update.modal.readyLine2", null, "Mosaica si chiuderà per avviare l'installer. Il lavoro non salvato verrà preservato dall'auto-salvataggio.")}
@@ -603,6 +622,8 @@
 
   function openModal(state) {
     const m = ensureModal();
+    isMinimized = false;
+    hideMiniPill();
     // Sincronizza checkbox
     const chk = m.querySelector("#updAutoCheckChk");
     if (chk) chk.checked = !!currentUserSettings.autoCheckOnStartup;
@@ -619,7 +640,8 @@
     hideMiniPill();
     m.classList.remove("visible");
     setTimeout(() => {
-      if (m) m.style.display = "none";
+      // riaperto nel frattempo: non si nasconde
+      if (m && !m.classList.contains("visible")) m.style.display = "none";
     }, 220);
   }
 
@@ -758,7 +780,7 @@
         await installNow();
         break;
       case "install-later":
-        _toast(_t("update.toast.installLater", null, "Installer scaricato. Lo lanceremo alla prossima verifica."));
+        _toast(_t("update.toast.installLater", null, "Installer scaricato: resta pronto. Lo ritrovi con «Verifica aggiornamenti»."));
         closeModal();
         break;
       case "skip":
@@ -785,10 +807,27 @@
   }
 
   // ─── Logica principale: check ─────────────────────────────
+  // Il testo giusto per un errore del main, nella lingua dell'utente (i messaggi del main sono in italiano, per il registro).
+  function errorText(res) {
+    switch (res && res.code) {
+      case "disk": return _t("update.error.disk", null, "Non riesco a scrivere il file: il disco è pieno, oppure un altro programma lo tiene bloccato.");
+      case "verify": return _t("update.error.verify", null, "Il file scaricato non è quello pubblicato su GitHub, quindi è stato cancellato. Riprova.");
+      case "source": return _t("update.error.source", null, "L'indirizzo dell'installer non è quello di GitHub: il download si è fermato.");
+      case "http": return _t("update.error.http", { status: res.status }, "GitHub ha risposto con l'errore {status}. Riprova più tardi.");
+      case "network": return _t("update.error.lost", null, "La connessione non torna. Quello che è già arrivato resta sul PC: «Riprova» riparte da lì.");
+    }
+    return _t("update.error.downloadPrefix", null, "Download fallito: ") + ((res && res.error) || _t("update.error.downloadGeneric", null, "Errore durante il download."));
+  }
+
   async function check(opts) {
     opts = opts || {};
     const manual = !!opts.manual;
 
+    // Sta scaricando: si torna a guardare il download, non si ricomincia (prima si perdeva)
+    if (isDownloading) {
+      if (manual) restoreModal();
+      return;
+    }
     if (isChecking) return;
     isChecking = true;
 
@@ -841,8 +880,12 @@
       release = await window.updaterAPI.fetchLatestRelease(REPO_OWNER, REPO_NAME);
     } catch (e) {
       isChecking = false;
-      if (manual) showError(_t("update.error.network", null, "Impossibile contattare GitHub. Verifica la connessione."));
-      else console.log("[updateChecker] silent check failed:", e && e.message);
+      const http = /HTTP (\d{3})/.exec((e && e.message) || "");
+      if (manual) {
+        if (http && http[1] === "404") showError(_t("update.error.noRelease", null, "Nessuna release trovata sul repository GitHub."));
+        else if (http) showError(errorText({ code: "http", status: http[1] }));
+        else showError(_t("update.error.network", null, "Impossibile contattare GitHub. Verifica la connessione."));
+      } else console.log("[updateChecker] silent check failed:", e && e.message);
       return;
     }
 
@@ -867,6 +910,8 @@
     const remoteStr = formatVersion(remoteV);
 
     if (!newer) {
+      currentInstallerPath = null;
+      if (window.updaterAPI.clearDownloads) window.updaterAPI.clearDownloads().catch(() => {});
       if (manual) {
         const m = ensureModal();
         openModal("up-to-date");
@@ -890,8 +935,24 @@
       return;
     }
 
-    // Apri il modale "available" — sia manuale che automatico
     const m = ensureModal();
+
+    // «Installa più tardi»: l'installer è già sul disco e l'impronta è quella giusta → si propone subito
+    let ready = null;
+    try {
+      ready = window.updaterAPI.findReady && (await window.updaterAPI.findReady({
+        filename: asset.name, expectedSize: asset.size || 0, expectedDigest: asset.digest || null
+      }));
+    } catch (_) {}
+    if (ready && ready.ok) {
+      currentInstallerPath = ready.path;
+      openModal("ready");
+      const r = m.querySelector("[data-upd-ready-msg]");
+      if (r) r.textContent = _t("update.modal.readyAgain", { ver: remoteStr }, "La versione {ver} è già scaricata.");
+      return;
+    }
+
+    // Apri il modale "available" — sia manuale che automatico
     openModal("available");
     m.querySelector(".s-available [data-upd-current-version]").textContent = localStr;
     m.querySelector(".s-available [data-upd-new-version]").textContent = remoteStr;
@@ -932,6 +993,10 @@
 
     isDownloading = true;
     setState("downloading");
+    const oldPill = document.getElementById("updateMiniPill"); // può essere rimasta «pronta» da prima
+    if (oldPill) oldPill.remove();
+    const readyMsg = document.querySelector("[data-upd-ready-msg]");
+    if (readyMsg) readyMsg.textContent = _t("update.modal.readyLine1", null, "Download completato.");
 
     // Resetta progress bar
     const m = ensureModal();
@@ -989,7 +1054,9 @@
         expectedDigest: (asset.digest && typeof asset.digest === "string") ? asset.digest : null
       });
       if (!res || !res.ok) {
-        throw new Error((res && res.error) || "Download fallito");
+        const err = new Error(errorText(res));
+        err.cancelled = !!(res && res.cancelled);
+        throw err;
       }
       currentInstallerPath = res.path;
       isDownloading = false;
@@ -1012,13 +1079,12 @@
         progressUnsubscribe();
         progressUnsubscribe = null;
       }
-      const msg = (e && e.message) || _t("update.error.downloadGeneric", null, "Errore durante il download.");
-      // Se l'utente ha annullato non mostriamo errore
-      if (/annull|cancel|abort/i.test(msg)) {
+      // Annullato dall'utente: niente errore. Si guarda la risposta, non il testo: anche una caduta di rete dice «aborted»
+      if (e && e.cancelled) {
         closeModal();
         return;
       }
-      showError(_t("update.error.downloadPrefix", null, "Download fallito: ") + msg);
+      showError((e && e.message) || _t("update.error.downloadGeneric", null, "Errore durante il download."));
     }
   }
 
@@ -1028,11 +1094,7 @@
         await window.updaterAPI.cancelDownload();
       }
     } catch (_) {}
-    isDownloading = false;
-    if (progressUnsubscribe) {
-      progressUnsubscribe();
-      progressUnsubscribe = null;
-    }
+    // isDownloading lo spegne startDownload quando il main ha finito davvero
     closeModal();
   }
 
@@ -1046,7 +1108,11 @@
       // L'autosave esistente (autoSave.js) farà partire l'overlay
       // "Salvataggio in corso…" prima della destroy effettiva, così
       // il lavoro non salvato è al sicuro.
-      await window.updaterAPI.installAndQuit(currentInstallerPath);
+      const res = await window.updaterAPI.installAndQuit(currentInstallerPath);
+      if (!res || !res.ok) {
+        currentInstallerPath = null;
+        showError(res && res.code === "verify" ? errorText(res) : _t("update.error.noInstaller", null, "Installer non trovato sul disco."));
+      }
     } catch (e) {
       showError(_t("update.error.installPrefix", null, "Avvio installer fallito: ") + ((e && e.message) || String(e)));
     }

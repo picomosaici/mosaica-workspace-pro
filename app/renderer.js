@@ -573,9 +573,14 @@ async function resetCalibration() {
 updateCalibStrip();
 
 // ============== GENERATORE UID ==============
+// (Caccia ai bug, 24/12/2026) Il contatore non cresceva mai: ogni tessera si
+// chiamava "obj_0". Il pezzo di sessione evita i doppioni coi nomi che
+// arrivano dai file aperti.
 let __objectUID = 0;
+const __objectUIDSessione = Date.now().toString(36);
 function generateUID() {
-  return "obj_" + __objectUID;
+  __objectUID++;
+  return "obj_" + __objectUIDSessione + "_" + __objectUID;
 }
 
 // ============== RIFERIMENTI DOM ==============
@@ -610,6 +615,71 @@ const overlay = document.getElementById("measureOverlay");
 const mW = overlay?.querySelector(".measure-w");
 const mH = overlay?.querySelector(".measure-h");
 const textureGrid = document.getElementById("textureGrid");
+
+// ============== PRECISIONE E MISURE VERE ==============
+// (Caccia ai bug, 24/12/2026)
+//
+// 1) LA PRECISIONE. Fabric scrive i numeri con 2 decimali (di serie), anche la
+//    scala: una tessera da 12,34 mm fatta tirando quella da 10 (scala 1,23375)
+//    tornava da un Ctrl+Z o da un file con scala 1,23, cioè 12,30 mm. Con 6
+//    decimali l'errore è sotto il millesimo di millimetro.
+fabric.Object.NUM_FRACTION_DIGITS = 6;
+
+// 2) IL BORDO FANTASMA (trappola 186). Fabric conta nelle misure uno spessore
+//    di contorno di 1 px anche quando il contorno non c'è, e lo moltiplica per
+//    la scala: la tessera da 10 mm segnava 10,3 nell'ispettore, e scrivendo 20
+//    ne usciva una da 19,48. Tutte le misure di Mosaica (ispettore, indicatori
+//    L/A, barra di stato, ⤢, ◔, 🔄) passano da getScaledWidth/Height: qui le si
+//    rende vere una volta sola. Il disegno non cambia, e la Tavola delle
+//    Tessere misurava già giusto da sé.
+function _contornoSiVede(o) {
+  return !!(o && o.stroke && o.stroke !== "transparent" && Number(o.strokeWidth) > 0);
+}
+// Le dimensioni (px del foglio) di una forma lungo i suoi lati, senza il bordo
+// fantasma. Selezioni e gruppi: il riquadro delle forme che contengono, vere.
+function misuraVera(o) {
+  const conFantasma = () => fabric.Object.prototype._getTransformedDimensions.call(o);
+  if ((o.type === "activeSelection" || o.type === "group") && Array.isArray(o._objects) && o._objects.length) {
+    const tutto = conFantasma();
+    // Trascinando una selezione di 1 600 tessere la misura si chiede più volte a
+    // fotogramma: il rapporto fra riquadro vero e riquadro di Fabric non cambia
+    // finché la selezione è quella.
+    const firma = o._objects.length + "|" + o.width + "|" + o.height;
+    if (o.type === "activeSelection" && o.__misura && o.__misura.firma === firma) {
+      return { x: tutto.x * o.__misura.kx, y: tutto.y * o.__misura.ky };
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    o._objects.forEach((f) => {
+      const d = misuraVera(f);
+      const lin = f.group ? f.calcOwnMatrix() : null;
+      if (!lin) return;
+      // il riquadro proprio della forma (già scalato), girato con lei
+      const a = ((f.angle || 0) * Math.PI) / 180;
+      const cs = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+      const w = (d.x * cs + d.y * sn) / 2, h = (d.x * sn + d.y * cs) / 2;
+      x0 = Math.min(x0, lin[4] - w); x1 = Math.max(x1, lin[4] + w);
+      y0 = Math.min(y0, lin[5] - h); y1 = Math.max(y1, lin[5] + h);
+    });
+    if (!(x1 > x0) || !(y1 > y0) || !(o.width > 0) || !(o.height > 0)) return tutto;
+    const kx = (x1 - x0) / o.width, ky = (y1 - y0) / o.height;
+    o.__misura = { firma, kx, ky };
+    return { x: tutto.x * kx, y: tutto.y * ky };
+  }
+  if (_contornoSiVede(o)) return conFantasma();
+  const sw = o.strokeWidth;
+  o.strokeWidth = 0;
+  try {
+    return conFantasma();
+  } finally {
+    o.strokeWidth = sw;
+  }
+}
+fabric.Object.prototype.getScaledWidth = function () {
+  return misuraVera(this).x;
+};
+fabric.Object.prototype.getScaledHeight = function () {
+  return misuraVera(this).y;
+};
 
 // ============== CANVAS FABRIC ==============
 const canvas = new fabric.Canvas("sheet", {
@@ -704,6 +774,100 @@ window.__suspendHistoryPush = false;
 function isNonSelectableSystemObject(obj) {
   return !obj || obj.__isBackground === true || obj === backgroundImageObject || obj === paperTextureObject;
 }
+
+// ================= IL LUCCHETTO 🔒 =================
+// (Caccia ai bug, 24/12/2026) Un punto solo per bloccare, sbloccare e chiedere
+// «è bloccata?». Lo usano il radiale, l'annulla (che prima sbloccava tutto), la
+// riapertura, le frecce, le misure, lo specchio e «Cambia forma».
+function tesseraBloccata(o) {
+  if (!o) return false;
+  if (o.type === "activeSelection" && Array.isArray(o._objects)) return o._objects.some(tesseraBloccata);
+  return !!(o.__locked || o.lockMovementX);
+}
+function applicaLucchetto(o, blocca) {
+  if (!o || typeof o.set !== "function") return;
+  const v = !!blocca;
+  o.set({
+    lockMovementX: v,
+    lockMovementY: v,
+    lockScalingX: v,
+    lockScalingY: v,
+    lockRotation: v,
+    lockSkewingX: v,
+    lockSkewingY: v,
+    hasControls: !v,
+    hoverCursor: v ? "not-allowed" : null,
+    // IMPORTANTE: 'selectable' resta true così l'utente può ri-cliccare
+    // sulla forma bloccata e usare il menu radiale per sbloccarla.
+    selectable: true,
+    evented: true
+  });
+  o.__locked = v;
+}
+// La selezione multipla con dentro una tessera bloccata non si trascina, non si
+// gira e non si scala: Fabric non passa i blocchi dai figli al riquadro, e
+// trascinandolo si spostavano anche le tessere col lucchetto.
+function lucchettoSulRiquadro(sel) {
+  if (!sel || sel.type !== "activeSelection") return;
+  const v = tesseraBloccata(sel);
+  sel.set({
+    lockMovementX: v,
+    lockMovementY: v,
+    lockScalingX: v,
+    lockScalingY: v,
+    lockRotation: v,
+    lockSkewingX: v,
+    lockSkewingY: v,
+    hasControls: !v,
+    hoverCursor: v ? "not-allowed" : null
+  });
+}
+// true (e lo dice) se l'oggetto attivo ha il lucchetto: chi modifica si ferma.
+function fermatoDalLucchetto(o) {
+  if (!tesseraBloccata(o)) return false;
+  flashToast(
+    o.type === "activeSelection"
+      ? __t("toast.lock.blockedMany", null, "🔒 Nella selezione c'è una tessera bloccata: sbloccala col 🔓 per modificarla")
+      : __t("toast.lock.blocked", null, "🔒 La tessera è bloccata: sbloccala col 🔓 per modificarla")
+  );
+  return true;
+}
+window.tesseraBloccata = tesseraBloccata;
+window.fermatoDalLucchetto = fermatoDalLucchetto;
+
+// Tutte le forme, entrando nei gruppi (i gruppi stessi non ci sono).
+function foglieDi(objs) {
+  const out = [];
+  (objs || []).forEach((o) => {
+    if (!o) return;
+    if ((o.type === "group" || o.type === "activeSelection") && Array.isArray(o._objects)) out.push(...foglieDi(o._objects));
+    else out.push(o);
+  });
+  return out;
+}
+
+// Posizione, angolo, scala, specchio e inclinazione VERI sul foglio di una forma
+// che sta dentro una selezione multipla o un gruppo. left/top dei figli sono
+// relativi al riquadro: sommarli al suo centro va bene solo finché il riquadro
+// non è girato, scalato o specchiato.
+const _PROP_POSA = ["left", "top", "angle", "scaleX", "scaleY", "flipX", "flipY", "skewX", "skewY"];
+function posaSulFoglio(o) {
+  const leggi = () => {
+    const p = {};
+    _PROP_POSA.forEach((k) => (p[k] = o[k]));
+    return p;
+  };
+  if (!o.group) return leggi();
+  const prima = leggi();
+  try {
+    fabric.util.addTransformToObject(o, o.group.calcTransformMatrix());
+    return leggi();
+  } finally {
+    // diretto, senza set(): un set("scaleX") negativo cambierebbe lo specchio
+    _PROP_POSA.forEach((k) => (o[k] = prima[k]));
+  }
+}
+window.posaSulFoglio = posaSulFoglio;
 
 function getActiveSelectionObjects() {
   const active = canvas.getActiveObject();
@@ -1656,6 +1820,20 @@ document.addEventListener("keyup", (e) => {
   }
 });
 
+// (24/12/2026) Alt+Tab: Windows si prende il rilascio di Alt e Mosaica non lo
+// vede. La penna restava accesa ma morta (e il perimetro spariva) finché non si
+// ripremeva Alt. Quando la finestra perde il fuoco, Alt è lasciato.
+window.addEventListener("blur", () => {
+  altPressed = false;
+  panning = false;
+  if (wasDrawingMode) {
+    canvas.isDrawingMode = true;
+    wasDrawingMode = false;
+  }
+  isAltPanning = false;
+  window.isAltPanning = false;
+});
+
 workspace.addEventListener("mousedown", (e) => {
   if (e.button !== 0) return;
 
@@ -1721,9 +1899,49 @@ workspace.addEventListener(
   { capture: true, passive: false }
 );
 
-window.addEventListener("mouseup", () => {
+// (Caccia ai bug, 24/12/2026) Il pan «tieni premuto» dei tasti mappati (mouse e
+// penna): lo stesso di Alt+trascina, ma parte da qualunque tasto. Finisce al
+// rilascio, nel mouseup qui sotto.
+let _panTenutoBit = 0; // il tasto del mouse che tiene il pan (0 = nessuno, o la penna)
+window.avviaPanTenuto = function (e) {
+  if (!e || typeof e.clientX !== "number") return false;
+  if (canvas.isDrawingMode) {
+    wasDrawingMode = true;
+    canvas.isDrawingMode = false;
+  }
+  isAltPanning = true;
+  window.isAltPanning = true;
+  panning = true;
+  last.x = e.clientX;
+  last.y = e.clientY;
+  _panTenutoBit = String(e.type).startsWith("mouse") ? { 0: 1, 1: 4, 2: 2, 3: 8, 4: 16 }[e.button] || 0 : 0;
+  // Il tasto della penna ferma l'evento (non deve disegnare), e allora il browser
+  // non manda più i mousemove e il mouseup di quella pressione: si seguono i
+  // movimenti della penna stessa.
+  if (String(e.type).startsWith("pointer")) {
+    const fine = () => {
+      window.removeEventListener("pointermove", _panMuovi, true);
+      window.removeEventListener("pointerup", fine, true);
+      window.removeEventListener("pointercancel", fine, true);
+      _panFine();
+    };
+    window.addEventListener("pointermove", _panMuovi, true);
+    window.addEventListener("pointerup", fine, true);
+    window.addEventListener("pointercancel", fine, true);
+  }
+  return true;
+};
+
+// Lo ferma chi l'ha avviato, se il tasto si rivela parte di una combinazione.
+window.fermaPanTenuto = function () {
+  if (_panTenutoBit) _panFine();
+};
+
+window.addEventListener("mouseup", _panFine);
+function _panFine() {
   const wasPanning = panning;
   panning = false;
+  _panTenutoBit = 0;
   if (wasDrawingMode) {
     canvas.isDrawingMode = true;
     wasDrawingMode = false;
@@ -1734,7 +1952,7 @@ window.addEventListener("mouseup", () => {
   // Render finale dopo un pan: garantisce che le forme rientrate in vista durante
   // il trascinamento siano disegnate nitide all'ultima posizione del foglio.
   if (wasPanning) canvas.requestRenderAll();
-});
+}
 
 // Pan con RAF batching: gli accumulatori _panDx/_panDy collezionano i delta
 // di tutti i mousemove arrivati nel frame; un solo applyTransform viene
@@ -1747,8 +1965,15 @@ let _panLastRenderT = 0;
 const PAN_RENDER_THROTTLE_MS = 90; // ridisegna le forme rientrate in vista durante
                                    // il pan, max ~11×/sec (no render a ogni frame)
 
-window.addEventListener("mousemove", (e) => {
+window.addEventListener("mousemove", _panMuovi);
+function _panMuovi(e) {
   if (!panning) return;
+  // (25/12/2026) il rilascio non è arrivato (tasto lasciato fuori dalla finestra):
+  // il foglio non deve restare attaccato al mouse
+  if (_panTenutoBit && !(e.buttons & _panTenutoBit)) {
+    _panFine();
+    return;
+  }
   _panDx += e.clientX - last.x;
   _panDy += e.clientY - last.y;
   last.x = e.clientX;
@@ -1772,7 +1997,7 @@ window.addEventListener("mousemove", (e) => {
       canvas.requestRenderAll();
     }
   });
-});
+}
 
 // ============== UNDO/REDO (PROTEZIONE TEXTURE CARTA) ==============
 const UNDO_LIMIT = 50;
@@ -1799,32 +2024,40 @@ let _pushDebounceTimer = null;
 let _pushDebouncePending = false;
 let _tipCoalescable = false;
 
+// Le proprietà di Mosaica che la storia ricorda: UNA lista sola (prima erano tre
+// copie). ⚠ `selectable`/`evented` NON ci stanno: il lazo e il pennello
+// selezione li spengono per un attimo su tutto il foglio. ⚠ Nemmeno
+// `__isBackground`: lo sfondo è fuori dalla storia, e quel nome in lista è il
+// segnale con cui scenaModelli.js riconosce un SALVATAGGIO e ci mette la Scena.
+const _PROP_STORIA = [
+  "__shape",
+  "data",
+  "__isFreehand",
+  "__isWatercolor", "__clipPoly",
+  "__watercolorParams",
+  "__addedAt",
+  "__shapeType",
+  "customId",
+  "__textureId",
+  "__textureSpanMM",
+  "__textureColorize",
+  "__textureTint",
+  "__locked"
+];
+
 // ── Helper: esclude SEMPRE la texture carta dai snapshot ──
 function getUndoJSON() {
-  return canvas.toJSON([
-    "__shape",
-    "data",
-    "__isFreehand",
-    "__isWatercolor", "__clipPoly",
-    "__watercolorParams",
-    "__addedAt",
-    "__shapeType",
-    "customId",
-    "__textureId",
-    "__textureSpanMM",
-    "__textureColorize",
-    "__textureTint"
-  ]);
+  return canvas.toJSON(_PROP_STORIA);
 }
 
 function enableHistoryButtons() {
-  const hasUndo = undoStack.length > 0;
+  // La prima voce è il punto di partenza (il progetto appena aperto): non si
+  // annulla. Una fotografia programmata e non ancora scattata conta.
+  const hasUndo = undoStack.length > 1 || _pushDebouncePending;
   const hasRedo = redoStack.length > 0;
 
   if (undoBtn) undoBtn.disabled = !hasUndo;
   if (redoBtn) redoBtn.disabled = !hasRedo;
-  // Opzionale: tooltip quando disabilitato
-  if (redoBtn) redoBtn.title = hasRedo ? "Redo" : "Nessun tratto da ripristinare";
 }
 
 function pushState() {
@@ -1834,23 +2067,26 @@ function pushState() {
     // Con excludeFromExport=true su backgroundImageObject e paperTextureObject
     // (impostato alla loro creazione), Fabric li salta automaticamente in
     // canvas.toJSON. Non serve più rimuoverli/riaggiungerli: niente flicker.
-    const snap = JSON.stringify(
-      canvas.toJSON([
-        "__shape",
-        "data",
-        "__isFreehand",
-        "__isBackground",
-        "__isWatercolor", "__clipPoly",
-        "__watercolorParams",
-        "__addedAt",
-        "__shapeType",
-        "customId",
-        "__textureId",
-        "__textureSpanMM",
-        "__textureColorize",
-        "__textureTint"
-      ])
-    );
+    const snap = JSON.stringify(canvas.toJSON(_PROP_STORIA));
+
+    // Una voce per gesto (24/12/2026): la fotografia programmata dagli eventi
+    // object:added / object:removed dello stesso gesto è già dentro questa.
+    // Senza, incolla, ⎘, elimina, 🔄 e ◔ lasciavano due voci uguali e il primo
+    // Ctrl+Z sembrava non fare niente.
+    if (_pushDebounceTimer) {
+      clearTimeout(_pushDebounceTimer);
+      _pushDebounceTimer = null;
+    }
+    _pushDebouncePending = false;
+    // L'autosalvataggio ascolta: colore, texture, specchio, frecce, tagli della
+    // spunta e cursori passano di qui e non da un object:modified, e finché non
+    // si spostava una tessera non venivano salvati. (La prima voce è il punto di
+    // partenza: non è una modifica.)
+    if (undoStack.length && undoStack[undoStack.length - 1] !== snap) canvas.fire("mosaica:storia");
+    if (undoStack.length && undoStack[undoStack.length - 1] === snap) {
+      enableHistoryButtons();
+      return;
+    }
 
     undoStack.push(snap);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
@@ -1868,7 +2104,9 @@ function pushState() {
 function pushStateDebounced() {
   clearTimeout(_pushDebounceTimer);
   _pushDebouncePending = true;
+  if (undoBtn) undoBtn.disabled = false; // Ctrl+Z deve funzionare anche subito
   _pushDebounceTimer = setTimeout(() => {
+    _pushDebounceTimer = null;
     _pushDebouncePending = false;
     pushState();
     // È la fotografia di FINE GESTO: se subito dopo arriva una cottura
@@ -1921,7 +2159,40 @@ function pushStateCoalesced() {
   _tipCoalescable = true;
 }
 
+// Due Ctrl+Z di fila più svelti del caricamento: loadFromJSON è asincrono (le
+// immagini dell'acquerello), e due caricamenti insieme potevano finire in ordine
+// scambiato. Il secondo aspetta il primo, e conta solo l'ultimo chiesto.
+let _statoInCarico = 0; // quando è partito (ms), 0 = nessuno
+let _statoInCoda = null;
+function _statoCaricato() {
+  _statoInCarico = 0;
+  isApplyingSnapshot = false;
+  enableHistoryButtons();
+  if (_statoInCoda != null) {
+    const j = _statoInCoda;
+    _statoInCoda = null;
+    applySnapshot(j, false);
+  }
+}
+
+// Il lazo e il pennello selezione tengono in mano le tessere di adesso (e le
+// rendono non cliccabili finché sono accesi): prima di sostituirle tutte
+// (annulla, apri, nuovo) si chiudono.
+function chiudiSelettori() {
+  try {
+    if (typeof window.isLassoMode === "function" && window.isLassoMode()) window.deactivateLasso();
+    if (typeof window.isBrushSelectionMode === "function" && window.isBrushSelectionMode()) window.deactivateBrushSelection();
+  } catch (e) {
+    console.warn("[chiudiSelettori]", e);
+  }
+}
+
 async function applySnapshot(jsonStr, pushCurrentToRedo = true) {
+  // (8 s: se un caricamento non è mai tornato, non si resta fermi per sempre)
+  if (_statoInCarico && Date.now() - _statoInCarico < 8000) {
+    _statoInCoda = jsonStr;
+    return;
+  }
   // Fetta 5: dopo un annulla o un ripristino la cima della pila è uno stato
   // in cui l'utente è TORNATO, non la coda di un gesto appena fatto. Una
   // cottura che arrivasse dopo deve guadagnarsi una voce sua, non riscrivere
@@ -1931,30 +2202,17 @@ async function applySnapshot(jsonStr, pushCurrentToRedo = true) {
     if (pushCurrentToRedo && !isApplyingSnapshot) {
       // toJSON salta automaticamente gli oggetti excludeFromExport=true
       // (background utente + paper texture): niente remove/add manuale.
-      const curr = JSON.stringify(
-        canvas.toJSON([
-          "__shape",
-          "data",
-          "__isFreehand",
-          "__isBackground",
-          "__isWatercolor", "__clipPoly",
-          "__watercolorParams",
-          "__addedAt",
-          "__shapeType",
-          "customId",
-          "__textureId",
-          "__textureSpanMM",
-          "__textureColorize",
-          "__textureTint"
-        ])
-      );
+      const curr = JSON.stringify(canvas.toJSON(_PROP_STORIA));
       redoStack.push(curr);
       if (redoStack.length > UNDO_LIMIT) redoStack.shift();
     }
 
     isApplyingSnapshot = true;
+    _statoInCarico = Date.now();
+    chiudiSelettori();
 
     canvas.loadFromJSON(JSON.parse(jsonStr), async () => {
+      try {
       // Difesa: rimuovi eventuali background finiti per errore nella snapshot
       // (legacy di vecchi save fatti prima del fix excludeFromExport).
       canvas
@@ -2042,10 +2300,16 @@ async function applySnapshot(jsonStr, pushCurrentToRedo = true) {
       // piu' l'immagine, solo __textureId): le immagini stanno nel registro in
       // memoria, quindi e' sincrono e immediato.
       if (typeof rebuildTextureFill === "function") {
-        canvas.getObjects().forEach((o) => {
-          if (o && (o.__textureId || (o.fill && o.fill.__texId))) rebuildTextureFill(o);
+        // (anche dentro i gruppi: prima restavano grigi)
+        foglieDi(canvas.getObjects()).forEach((o) => {
+          if (o.__textureId || (o.fill && o.fill.__texId)) rebuildTextureFill(o);
         });
       }
+
+      // Il 🔒 torna com'era
+      foglieDi(canvas.getObjects()).concat(canvas.getObjects()).forEach((o) => {
+        if (o.__locked && !isWatercolorOrFreehand(o)) applicaLucchetto(o, true);
+      });
 
       // Riapplica il perimetro di contenimento ai tratti freehand: loadFromJSON
       // ricrea gli oggetti senza clipPath (excludeFromExport lo tiene fuori dal
@@ -2055,12 +2319,15 @@ async function applySnapshot(jsonStr, pushCurrentToRedo = true) {
       }
 
       canvas.requestRenderAll();
-      isApplyingSnapshot = false;
-      enableHistoryButtons();
+      } catch (err) {
+        console.error("applySnapshot error", err);
+      } finally {
+        _statoCaricato();
+      }
     });
   } catch (e) {
     console.error("applySnapshot error", e);
-    isApplyingSnapshot = false;
+    _statoCaricato();
   }
 }
 
@@ -2165,47 +2432,30 @@ function _reapplyBackgroundSilent() {
 
 if (undoBtn) {
   undoBtn.addEventListener("click", () => {
-    if (undoStack.length === 0) return;
+    // (24/12/2026) La fotografia dell'ultimo gesto arriva 400 ms dopo. Chi
+    // annulla prima toglieva la voce PRECEDENTE — con una voce sola, tutto il
+    // foglio — e la fotografia in ritardo cancellava anche il ripristina. Si
+    // scatta adesso, e poi si annulla quella.
+    if (_pushDebouncePending) pushState();
+
+    // La prima voce è il punto di partenza: annullarla svuotava il foglio
+    // (un Ctrl+Z appena aperto un progetto).
+    if (undoStack.length <= 1) {
+      enableHistoryButtons();
+      return;
+    }
     const curr = undoStack.pop();
     redoStack.push(curr);
     if (redoStack.length > UNDO_LIMIT) redoStack.shift();
-    if (undoStack.length > 0) {
-      applySnapshot(undoStack[undoStack.length - 1], false);
-    } else {
-      // Stack vuoto: rimuovi solo gli oggetti disegnati, NON lo sfondo persistente
-      isApplyingSnapshot = true;
-
-      canvas
-        .getObjects()
-        .slice()
-        .forEach((obj) => {
-          if (obj.__isBackground) return;
-          if (obj === backgroundImageObject) return;
-          if (obj === paperTextureObject) return;
-          canvas.remove(obj);
-        });
-
-      if (backgroundMeta && backgroundMeta.dataURL) {
-        if (backgroundImageObject) {
-          if (canvas.contains(backgroundImageObject)) canvas.remove(backgroundImageObject);
-          canvas.add(backgroundImageObject);
-          canvas.sendToBack(backgroundImageObject);
-          backgroundImageObject.setCoords();
-          if (typeof window.hidePaperTexture === "function") window.hidePaperTexture();
-        }
-      } else {
-        if (typeof window.restorePaperTexture === "function") window.restorePaperTexture();
-      }
-
-      canvas.requestRenderAll();
-      isApplyingSnapshot = false;
-    }
+    applySnapshot(undoStack[undoStack.length - 1], false);
     enableHistoryButtons();
   });
 }
 
 if (redoBtn) {
   redoBtn.addEventListener("click", () => {
+    // un gesto nuovo in attesa vale: dopo di lui non c'è niente da ripristinare
+    if (_pushDebouncePending) pushState();
     if (redoStack.length === 0) return;
     const next = redoStack.pop();
     undoStack.push(next);
@@ -2404,19 +2654,19 @@ function ensureTrapezoidControlsExist() {
     <p class="inspector-section-title">Trapezio · Geometria</p>
 
     <div class="inspector-row">
-      <span class="lbl">Base sup.</span>
+      <span class="lbl" data-i18n="inspector.trap.top">Base sup.</span>
       <input type="range" id="trapTop" min="1" max="200" value="60" step="0.01" style="flex:1" />
       <span class="val" id="trapTopValue">60.000</span>
     </div>
 
     <div class="inspector-row">
-      <span class="lbl">Base inf.</span>
+      <span class="lbl" data-i18n="inspector.trap.bottom">Base inf.</span>
       <input type="range" id="trapBottom" min="1" max="200" value="100" step="0.01" style="flex:1" />
       <span class="val" id="trapBottomValue">100.000</span>
     </div>
 
     <div class="inspector-row">
-      <span class="lbl">Altezza</span>
+      <span class="lbl" data-i18n="inspector.dimensions.height">Altezza</span>
       <input type="range" id="trapHeight" min="1" max="150" value="50" step="0.01" style="flex:1" />
       <span class="val" id="trapHeightValue">50.000</span>
     </div>
@@ -2428,7 +2678,7 @@ function ensureTrapezoidControlsExist() {
     </div>
 
     <div class="inspector-divider"></div>
-    <div style="font-size:11px;color:var(--col-text-dim)">
+    <div style="font-size:11px;color:var(--col-text-dim)" data-i18n="inspector.trap.note">
       Tutti i valori in mm (passo 0.01 mm). Le basi seguono la rotazione:
       "Base sup." modifica sempre la base che vedi in alto sullo schermo.
       Solo l'Offset cambia la categoria (rettangolo / isoscele / scaleno);
@@ -2455,6 +2705,10 @@ function ensureTrapezoidControlsExist() {
     if (!obj) return;
     const isTrap = obj.__shapeType === "trapezoid" || (obj.type === "polygon" && obj.__shape?.type === "trapezoid");
     if (!isTrap) return;
+    if (fermatoDalLucchetto(obj)) {
+      populateTrapezoidControlsFromObject(obj); // i cursori tornano ai numeri veri
+      return;
+    }
 
     // ── 1) PORTA IL TRAPEZIO IN STATO CANONICO ──────────────────────────
     // Assorbe scaleX/scaleY ≠ 1 e flipX/flipY (residui da handle-scaling
@@ -2598,6 +2852,19 @@ function updateTrapezoidSliderMaxes(obj) {
   trapTopInput.max = Math.max(SAFE_FLOOR, topVis_mm + 10).toFixed(3);
   trapBottomInput.max = Math.max(SAFE_FLOOR, botVis_mm + 10).toFixed(3);
   trapHeightInput.max = Math.max(SAFE_FLOOR, height_mm + 10).toFixed(3);
+
+  // (24/12/2026) Anche l'offset e i minimi seguono la tessera. Fissi (±15 mm e
+  // 1 mm), un trapezio più grande o più piccolo saltava di forma appena si
+  // toccava un altro cursore: il numero letto era quello tagliato dal cursore.
+  const off_mm = Math.abs(obj.__shape?.offset_mm ?? 0);
+  if (trapOffsetInput) {
+    const lim = Math.max(15, off_mm + 10).toFixed(3);
+    trapOffsetInput.max = lim;
+    trapOffsetInput.min = "-" + lim;
+  }
+  trapTopInput.min = Math.max(0, Math.min(1, topVis_mm)).toFixed(3);
+  trapBottomInput.min = Math.max(0, Math.min(1, botVis_mm)).toFixed(3);
+  trapHeightInput.min = Math.max(0.1, Math.min(1, height_mm)).toFixed(3);
 }
 
 function populateTrapezoidControlsFromObject(obj) {
@@ -2692,7 +2959,7 @@ function updateTrapezoidGeometry(obj, dims) {
   // handle-scaling, assorbili nei punti prima di sovrascriverli.
   const sx = obj.scaleX || 1;
   const sy = obj.scaleY || 1;
-  if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || obj.flipX || obj.flipY) {
+  if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || obj.flipX || obj.flipY || obj.skewX || obj.skewY) {
     bakeTrapezoidScaleIntoPoints(obj);
   }
 
@@ -2786,6 +3053,10 @@ function ensureTriangleAngleControlsExist() {
 
     const isTriangle = obj.__shapeType === "triangle" || (obj.type === "polygon" && obj.__shape?.angles);
     if (!isTriangle) return;
+    if (fermatoDalLucchetto(obj)) {
+      toggleAngleControls(); // i cursori tornano ai numeri veri
+      return;
+    }
 
     let alpha = parseFloat(angleAlphaInput.value);
     let beta = parseFloat(angleBetaInput.value);
@@ -2803,7 +3074,7 @@ function ensureTriangleAngleControlsExist() {
     // Bake preventivo
     const sxNow = obj.scaleX || 1;
     const syNow = obj.scaleY || 1;
-    if (Math.abs(sxNow) !== 1 || Math.abs(syNow) !== 1 || obj.flipX || obj.flipY) {
+    if (Math.abs(sxNow) !== 1 || Math.abs(syNow) !== 1 || obj.flipX || obj.flipY || obj.skewX || obj.skewY) {
       bakeTriangleScaleIntoPoints(obj);
     }
 
@@ -2875,7 +3146,9 @@ function ensureTriangleAngleControlsExist() {
     updateMeasureOverlay();
     canvas.renderAll();
 
-    if (!isApplyingSnapshot) pushState();
+    // Una voce sola per trascinamento del cursore: prima una fotografia a ogni
+    // fotogramma, e in due secondi la storia (50 passi) era tutta lì.
+    if (!isApplyingSnapshot) pushStateDebounced();
   };
 
   [angleAlphaInput, angleBetaInput].forEach((inp) => {
@@ -3166,6 +3439,10 @@ function applyShapeDimensions(obj, newWMm, newHMm) {
   if (!obj) return;
   if (!Number.isFinite(newWMm) || !Number.isFinite(newHMm)) return;
   if (newWMm <= 0 || newHMm <= 0) return;
+  if (fermatoDalLucchetto(obj)) {
+    updateShapeDimensionsPanel();
+    return;
+  }
 
   const newWPx = mm2px(newWMm);
   const newHPx = mm2px(newHMm);
@@ -3224,7 +3501,8 @@ function initInlineMeasureEditing() {
     { el: mH, axis: "h" }
   ].forEach(({ el, axis }) => {
     el.style.cursor = "pointer";
-    el.title = "Clicca per inserire la misura a mano";
+    el.setAttribute("data-i18n-title", "measure.edit.tooltip"); // la lingua arriva dopo
+    el.title = __t("measure.edit.tooltip", null, "Clicca per inserire la misura a mano");
     el.addEventListener("click", (ev) => {
       ev.stopPropagation();
       startInlineMeasureEdit(axis);
@@ -3468,7 +3746,7 @@ function updateHandlesSpacing(obj) {
     const paddingCanvas = Math.round(paddingScreenPx / (view.scale || 1));
 
     obj.hasBorders = false; // ← RIMUOVE LE LINEE FASTIDIOSE
-    obj.hasControls = true;
+    obj.hasControls = !tesseraBloccata(obj); // col 🔒 niente maniglie
     obj.padding = paddingCanvas;
     obj.cornerSize = cornerSizeCanvas;
     obj.transparentCorners = false;
@@ -3485,6 +3763,26 @@ function updateHandlesSpacing(obj) {
 // ── Ricalcola width/height/pathOffset di un fabric.Polygon dopo aver cambiato .points ──
 // NON chiamare _setPositionDimensions: resetta anche left/top portando la forma a (0,0).
 // Usiamo _calcDimensions che restituisce solo bbox senza spostare l'oggetto.
+// La parte lineare della forma (scala, specchio, inclinazione), senza la
+// rotazione: è quella che le cotture portano dentro i punti.
+function _lineareDi(obj) {
+  return fabric.util.calcDimensionsMatrix({
+    scaleX: obj.scaleX == null ? 1 : obj.scaleX,
+    scaleY: obj.scaleY == null ? 1 : obj.scaleY,
+    skewX: obj.skewX || 0,
+    skewY: obj.skewY || 0,
+    flipX: !!obj.flipX,
+    flipY: !!obj.flipY
+  });
+}
+// Dove va il centro della forma dopo la cottura. Con l'inclinazione il centro
+// della scatola dei punti nuovi non è l'immagine di quello vecchio.
+function _centroDopoCottura(obj, center, M, offPrima) {
+  const dx = obj.pathOffset.x - (M[0] * offPrima.x + M[2] * offPrima.y);
+  const dy = obj.pathOffset.y - (M[1] * offPrima.x + M[3] * offPrima.y);
+  const a = ((obj.angle || 0) * Math.PI) / 180;
+  return new fabric.Point(center.x + dx * Math.cos(a) - dy * Math.sin(a), center.y + dx * Math.sin(a) + dy * Math.cos(a));
+}
 function _recalcPolygonDimensions(obj) {
   if (!obj || obj.type !== "polygon") return;
 
@@ -3528,22 +3826,23 @@ function bakeTrapezoidScaleIntoPoints(obj) {
 
   const sx = obj.scaleX || 1;
   const sy = obj.scaleY || 1;
-  const fx = obj.flipX ? -1 : 1;
-  const fy = obj.flipY ? -1 : 1;
 
   // Se è già canonico (scala = 1, niente flip) → nessun bake necessario,
   // ma ricalcoliamo comunque __shape dai punti per sincronizzare i numeri.
-  const isCanonical = Math.abs(sx) === 1 && Math.abs(sy) === 1 && !obj.flipX && !obj.flipY;
+  const isCanonical =
+    Math.abs(sx) === 1 && Math.abs(sy) === 1 && !obj.flipX && !obj.flipY && !obj.skewX && !obj.skewY;
 
   // Salva centro e rotazione PRIMA di toccare scala/punti.
   const center = obj.getCenterPoint();
   const angle = obj.angle || 0;
 
   if (!isCanonical) {
-    // Applica scala (e flip) ai punti raw del polygon.
+    // Applica scala, flip e inclinazione ai punti raw del polygon.
+    const M = _lineareDi(obj);
+    const offPrima = { x: obj.pathOffset ? obj.pathOffset.x : 0, y: obj.pathOffset ? obj.pathOffset.y : 0 };
     const newPoints = obj.points.map((p) => ({
-      x: p.x * sx * fx,
-      y: p.y * sy * fy
+      x: M[0] * p.x + M[2] * p.y,
+      y: M[1] * p.x + M[3] * p.y
     }));
 
     // Se c'è stato un flip, ricostruiamo l'ordine dei punti per mantenere
@@ -3565,18 +3864,20 @@ function bakeTrapezoidScaleIntoPoints(obj) {
 
     obj.points = finalPoints;
 
-    // Reset di scala e flip
+    // Reset di scala, flip e inclinazione
     obj.scaleX = 1;
     obj.scaleY = 1;
     obj.flipX = false;
     obj.flipY = false;
+    obj.skewX = 0;
+    obj.skewY = 0;
 
     // Ricalcola width/height/pathOffset dai nuovi punti
     _recalcPolygonDimensions(obj);
 
     // Riposiziona usando il centro salvato (perché _recalcPolygonDimensions
     // potrebbe aver alterato il riferimento interno)
-    obj.setPositionByOrigin(center, "center", "center");
+    obj.setPositionByOrigin(_centroDopoCottura(obj, center, M, offPrima), "center", "center");
     obj.angle = angle;
   }
 
@@ -3608,18 +3909,18 @@ function bakeTriangleScaleIntoPoints(obj) {
 
   const sx = obj.scaleX || 1;
   const sy = obj.scaleY || 1;
-  const isCanonical = Math.abs(sx) === 1 && Math.abs(sy) === 1 && !obj.flipX && !obj.flipY;
+  const isCanonical =
+    Math.abs(sx) === 1 && Math.abs(sy) === 1 && !obj.flipX && !obj.flipY && !obj.skewX && !obj.skewY;
 
   const center = obj.getCenterPoint();
   const angle = obj.angle || 0;
 
   if (!isCanonical) {
-    const fx = obj.flipX ? -1 : 1;
-    const fy = obj.flipY ? -1 : 1;
-
+    const M = _lineareDi(obj);
+    const offPrima = { x: obj.pathOffset ? obj.pathOffset.x : 0, y: obj.pathOffset ? obj.pathOffset.y : 0 };
     let newPoints = obj.points.map((p) => ({
-      x: p.x * sx * fx,
-      y: p.y * sy * fy
+      x: M[0] * p.x + M[2] * p.y,
+      y: M[1] * p.x + M[3] * p.y
     }));
 
     // ── FIX: riordino SOLO per flip orizzontale (scambia A ↔ B) ──
@@ -3634,9 +3935,11 @@ function bakeTriangleScaleIntoPoints(obj) {
     obj.scaleY = 1;
     obj.flipX = false;
     obj.flipY = false;
+    obj.skewX = 0;
+    obj.skewY = 0;
 
     _recalcPolygonDimensions(obj);
-    obj.setPositionByOrigin(center, "center", "center");
+    obj.setPositionByOrigin(_centroDopoCottura(obj, center, M, offPrima), "center", "center");
     obj.angle = angle;
   }
 
@@ -3670,6 +3973,7 @@ canvas.on("selection:created", (e) => {
     // quando l'utente scioglierà la selezione e selezionerà un singolo figlio,
     // updateHandlesSpacing avrà già __desiredCornerScreen/__paddingScreenRatio.
     updateHandlesSpacing(active);
+    lucchettoSulRiquadro(active);
     active._objects.forEach((o) => {
       if (typeof o.__desiredCornerScreen === "undefined" && typeof applyHandlePreset === "function") {
         applyHandlePreset(o);
@@ -3694,6 +3998,7 @@ canvas.on("selection:updated", (e) => {
   if (active && active.type === "activeSelection" && active._objects) {
     // Stesso ottimizzo di selection:created (vedi commento lì).
     updateHandlesSpacing(active);
+    lucchettoSulRiquadro(active);
     active._objects.forEach((o) => {
       if (typeof o.__desiredCornerScreen === "undefined" && typeof applyHandlePreset === "function") {
         applyHandlePreset(o);
@@ -3732,7 +4037,8 @@ canvas.on("selection:cleared", (e) => {
         const isTri = o.__shapeType === "triangle" || (o.__shape && Array.isArray(o.__shape.angles));
         const sx = o.scaleX || 1;
         const sy = o.scaleY || 1;
-        const needs = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || o.flipX || o.flipY;
+        const needs =
+          Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || o.flipX || o.flipY || o.skewX || o.skewY;
         if (!needs) return;
         if (isTrap && typeof bakeTrapezoidScaleIntoPoints === "function") {
           bakeTrapezoidScaleIntoPoints(o);
@@ -3941,6 +4247,12 @@ function radialChangeShapeAction() {
     flashToast(__t("toast.selection.selectFirstAlt", null, "Seleziona un oggetto prima"));
     return;
   }
+  if (orig.type === "activeSelection" || orig.type === "group") {
+    // (24/12/2026) Prima una selezione di dieci tessere diventava UN cerchio solo.
+    flashToast(__t("toast.shape.changeOnlySingle", null, "🔄 «Cambia forma» lavora su una tessera alla volta"));
+    return;
+  }
+  if (fermatoDalLucchetto(orig)) return;
 
   // Cycle: dopo trapezio, il primo triangolo è quello RETTANGOLO classico
   // (angolo retto in basso a sinistra). L'utente può poi spostare gli slider
@@ -3958,21 +4270,39 @@ function radialChangeShapeAction() {
     ottusangolo: "Triangolo ottusangolo"
   };
 
-  let current =
-    (orig.__shapeType && String(orig.__shapeType).toLowerCase()) ||
-    (orig.type === "rect"
-      ? "rect"
-      : orig.type === "circle"
-        ? "circle"
-        : orig.type === "polygon" && orig.__shape?.type === "trapezoid"
-          ? "trapezoid"
-          : orig.type === "polygon"
-            ? "retto"
-            : "rect");
+  const presets = {
+    retto: { alpha: 90, beta: 45 },
+    isoscele: { alpha: 70, beta: 70 },
+    scaleno: { alpha: 40, beta: 70 },
+    equilatero: { alpha: 60, beta: 60 },
+    acuto: { alpha: 50, beta: 50 },
+    ottusangolo: { alpha: 30, beta: 30 }
+  };
 
-  let i = cycle.indexOf(current);
-  if (i === -1) i = 0;
-  const next = cycle[(i + 1) % cycle.length];
+  // Che forma è adesso? (24/12/2026: un triangolo si chiama «triangle», che nel
+  // giro non c'è: dal primo triangolo si tornava al cerchio, e gli altri cinque
+  // e il rettangolo non si raggiungevano mai.)
+  // Le misure e il nome del giro si ricordano sulla tessera finché nessuno la
+  // cambia: così girando per tutte le forme torna grande com'era.
+  const wOra = orig.getScaledWidth();
+  const hOra = orig.getScaledHeight();
+  const giro = orig.__giroForme;
+  const giroVale = !!giro && Math.abs(giro.w - wOra) < 0.05 && Math.abs(giro.h - hOra) < 0.05;
+  let current = giroVale ? giro.forma : null;
+  if (!current) {
+    const st = orig.__shapeType ? String(orig.__shapeType).toLowerCase() : "";
+    if (st === "triangle" || Array.isArray(orig.__shape?.angles)) {
+      const [a, b] = Array.isArray(orig.__shape?.angles) ? orig.__shape.angles : [0, 0];
+      const vicino = (x, y) => Math.abs(x - y) < 0.3;
+      current =
+        Object.keys(presets).find((k) => vicino(presets[k].alpha, a) && vicino(presets[k].beta, b)) ||
+        (vicino(a, 90) || vicino(b, 90) || vicino(a + b, 90) ? "retto" : "ottusangolo");
+    } else if (cycle.includes(st)) current = st;
+    else if (orig.type === "circle" || orig.type === "ellipse") current = "circle";
+    else current = "rect";
+  }
+
+  const next = cycle[(cycle.indexOf(current) + 1) % cycle.length];
 
   const center = orig.getCenterPoint();
   const angle = orig.angle || 0;
@@ -3980,9 +4310,11 @@ function radialChangeShapeAction() {
   const flipY = !!orig.flipY;
   const fill = orig.fill;
 
-  const origBBox = orig.getBoundingRect(true);
-  const visualW = Math.max(4, origBBox.width);
-  const visualH = Math.max(4, origBBox.height);
+  // Le misure PROPRIE della tessera, non quelle del riquadro dritto attorno a
+  // lei: su una tessera girata il riquadro è più grande, e a ogni clic la
+  // tessera cresceva (20 mm → 73 cm in dodici clic, girata di 30°).
+  const visualW = Math.max(4, giroVale ? giro.W : wOra);
+  const visualH = Math.max(4, giroVale ? giro.H : hOra);
 
   const sx = Math.abs(orig.scaleX) || 1;
   const sy = Math.abs(orig.scaleY) || 1;
@@ -4018,17 +4350,15 @@ function radialChangeShapeAction() {
     // "retto" è il triangolo rettangolo classico: angolo retto al vertice A
     // (basso-sinistra) → α=90°. β=45° dà un triangolo rettangolo isoscele
     // (cateti uguali). Da qui, lo slider può portarlo a qualsiasi forma.
-    const presets = {
-      retto: { alpha: 90, beta: 45 },
-      isoscele: { alpha: 70, beta: 70 },
-      scaleno: { alpha: 40, beta: 70 },
-      equilatero: { alpha: 60, beta: 60 },
-      acuto: { alpha: 50, beta: 50 },
-      ottusangolo: { alpha: 30, beta: 30 }
-    };
     const p = presets[next] || { alpha: 60, beta: 60 };
-    const model = new TriangleModel(p.alpha, p.beta, targetW_unscaled);
-    const pts = model.computePointsFit(targetH_unscaled);
+    // Il più grande con quegli angoli che ci sta nella tessera di prima, in
+    // altezza E in larghezza (l'ottusangolo 30°/30° alto uguale sarebbe largo
+    // tre volte e mezzo).
+    const probe = new TriangleModel(p.alpha, p.beta, 100).computePoints();
+    const xs = probe.map((q) => q.x), ys = probe.map((q) => q.y);
+    const pw = Math.max(...xs) - Math.min(...xs), ph = Math.max(...ys) - Math.min(...ys);
+    const model = new TriangleModel(p.alpha, p.beta, 100 * Math.min(targetW_unscaled / pw, targetH_unscaled / ph));
+    const pts = model.computePoints();
     newObj = new fabric.Polygon(pts, { left: center.x, top: center.y, originX: "center", originY: "center", fill });
     newObj.__shapeType = "triangle";
     newObj.__shape = { type: "triangle", angles: [model.alpha, model.beta], base_mm: px2mm(model.base) };
@@ -4072,10 +4402,12 @@ function radialChangeShapeAction() {
     }
   }
 
-  // Sostituzione
+  // Sostituzione. Il centro, non left/top: il quadrato di partenza ha l'origine
+  // nell'angolo e cambiando forma saltava di mezza tessera.
   newObj.set({
-    left: orig.left,
-    top: orig.top,
+    left: center.x,
+    top: center.y,
+    opacity: orig.opacity == null ? 1 : orig.opacity,
     scaleX: orig.scaleX || 1,
     scaleY: orig.scaleY || 1,
     angle: orig.angle,
@@ -4083,9 +4415,11 @@ function radialChangeShapeAction() {
     flipY: orig.flipY
   });
 
+  // allo stesso livello di prima, non sopra a tutte
+  const posto = canvas.getObjects().indexOf(orig);
   canvas.remove(orig);
-  canvas.add(newObj);
-  newObj.moveTo(canvas.getObjects().length - 1);
+  if (posto >= 0) canvas.insertAt(newObj, posto);
+  else canvas.add(newObj);
   newObj.setCoords();
   canvas.setActiveObject(newObj);
   selectedObj = newObj;
@@ -4104,6 +4438,14 @@ function radialChangeShapeAction() {
       bakeTriangleScaleIntoPoints(newObj);
     }
   }
+
+  newObj.__giroForme = {
+    forma: next,
+    W: visualW,
+    H: visualH,
+    w: newObj.getScaledWidth(),
+    h: newObj.getScaledHeight()
+  };
 
   // ── FIX MANIGLIE DOPO CAMBIO FORMA ──
   // 1. Applica prima il preset di distanza (cornerScreen + paddingRatio) per il nuovo tipo di forma
@@ -4193,46 +4535,27 @@ if (radial) {
     if (act === "ungroup") {
       const active = canvas.getActiveObject();
       if (active && active.type === "group") {
-        const items = active.getObjects();
-        const groupMatrix = active.calcTransformMatrix();
+        // (24/12/2026) Le tessere escono dal gruppo con la strada di Fabric: la
+        // trasformazione del gruppo si moltiplica intera su ognuna. Prima si
+        // sommavano gli angoli e si moltiplicavano le scale una per una: giusto
+        // solo se il gruppo non era specchiato né scalato storto. E sono le
+        // STESSE tessere, non copie: texture, 👻 e 🔒 restano.
+        const items = active.getObjects().slice();
+        const posto = canvas.getObjects().indexOf(active);
 
+        canvas.discardActiveObject();
         canvas.remove(active);
+        active.destroy();
 
         const restoredObjects = [];
 
-        items.forEach((obj, index) => {
-          const clonedObj = fabric.util.object.clone(obj);
+        items.forEach((clonedObj, index) => {
+          clonedObj.set({ selectable: true, evented: true, hasControls: !tesseraBloccata(clonedObj), hasBorders: true });
+          clonedObj.customId = clonedObj.customId || generateUID();
+          clonedObj.dirty = true;
 
-          const objLeft = obj.left || 0;
-          const objTop = obj.top || 0;
-
-          const transformedPoint = fabric.util.transformPoint({ x: objLeft, y: objTop }, groupMatrix);
-
-          const combinedAngle = (obj.angle || 0) + (active.angle || 0);
-          const combinedScaleX = (obj.scaleX || 1) * (active.scaleX || 1);
-          const combinedScaleY = (obj.scaleY || 1) * (active.scaleY || 1);
-
-          clonedObj.set({
-            left: transformedPoint.x,
-            top: transformedPoint.y,
-            angle: combinedAngle,
-            scaleX: combinedScaleX,
-            scaleY: combinedScaleY,
-            flipX: (obj.flipX || false) !== (active.flipX || false),
-            flipY: (obj.flipY || false) !== (active.flipY || false),
-            selectable: true,
-            evented: true,
-            hasControls: true,
-            hasBorders: true
-          });
-
-          delete clonedObj.group;
-
-          if (obj.__shape) clonedObj.__shape = JSON.parse(JSON.stringify(obj.__shape));
-          if (obj.__shapeType) clonedObj.__shapeType = obj.__shapeType;
-          clonedObj.customId = obj.customId || generateUID();
-
-          canvas.add(clonedObj);
+          if (posto >= 0) canvas.insertAt(clonedObj, posto + index);
+          else canvas.add(clonedObj);
 
           // Se il figlio era un trapezio, dopo l'ungroup eredita la scala
           // combinata del gruppo. Cuociamola subito nei punti per mantenere
@@ -4432,41 +4755,10 @@ if (radial) {
       const lock = !anyLocked;
 
       targets.forEach((obj) => {
-        if (lock) {
-          obj.set({
-            lockMovementX: true,
-            lockMovementY: true,
-            lockScalingX: true,
-            lockScalingY: true,
-            lockRotation: true,
-            lockSkewingX: true,
-            lockSkewingY: true,
-            hasControls: false,
-            hoverCursor: "not-allowed",
-            // IMPORTANTE: 'selectable' resta true così l'utente può ri-cliccare
-            // sulla forma bloccata e usare il menu radiale per sbloccarla.
-            selectable: true,
-            evented: true
-          });
-          obj.__locked = true;
-        } else {
-          obj.set({
-            lockMovementX: false,
-            lockMovementY: false,
-            lockScalingX: false,
-            lockScalingY: false,
-            lockRotation: false,
-            lockSkewingX: false,
-            lockSkewingY: false,
-            hasControls: true,
-            hoverCursor: null,
-            selectable: true,
-            evented: true
-          });
-          obj.__locked = false;
-        }
+        applicaLucchetto(obj, lock);
         if (typeof obj.setCoords === "function") obj.setCoords();
       });
+      lucchettoSulRiquadro(selectedObj);
 
       const n = targets.length;
       flashToast(
@@ -4868,7 +5160,7 @@ function seedTextureRegistry(map) {
 // renderer (salvataggio manuale) sia da autoSave.
 function collectTextureRegistry(objects) {
   const out = {};
-  (objects || []).forEach((o) => {
+  foglieDi(objects).forEach((o) => {
     const id = o && (o.__textureId || (o.fill && o.fill.__texId));
     if (id && _texRegistry.has(id)) out[id] = _texRegistry.get(id).dataURL;
   });
@@ -5232,6 +5524,7 @@ function rebuildTextureFill(obj, done) {
     obj.__textureTint = colorize ? tint : obj.__textureTint || null;
     obj.__textureDataURL = null;
     obj.dirty = true;
+    if (obj.group) obj.group.dirty = true;
     done && done(true);
   });
 }
@@ -5249,6 +5542,16 @@ function rebuildTextureFill(obj, done) {
 // svgExport.js. Valido Fabric 5.1.0 -> 5.3.0 (fabric.Pattern, toLive immutato).
 function restoreTextureOnClone(orig, clone) {
   if (!orig || !clone) return false;
+  // (Caccia ai bug, 24/12/2026) Un gruppo: la texture ce l'hanno le tessere
+  // dentro. Senza scendere, nell'SVG la loro grana usciva gigante.
+  if (Array.isArray(orig._objects) && Array.isArray(clone._objects)) {
+    let fatto = false;
+    orig._objects.forEach((o, i) => {
+      if (restoreTextureOnClone(o, clone._objects[i])) fatto = true;
+    });
+    if (fatto) clone.dirty = true;
+    return fatto;
+  }
   const live = orig.fill;
   // Solo se l'originale ha DAVVERO una texture (Pattern), non un colore pieno.
   if (!live || typeof live !== "object" || !(live.__texId || live.source)) return false;
@@ -5388,6 +5691,7 @@ function rebuildAllTextureFills(objects, onProgress, done) {
           o.__textureTint = colorize ? tint : o.__textureTint || null;
           o.__textureDataURL = null;
           o.dirty = true;
+          if (o.group) o.group.dirty = true;
           applied++;
         });
       }
@@ -5977,6 +6281,7 @@ function applyProjectData(data, filename, filePath = null) {
     enableHistoryButtons();
 
     isRestoringProject = true;
+    chiudiSelettori();
     canvas.clear();
 
     // ── RIPRISTINO ORIENTAMENTO FOGLIO (prima di enlivenare le forme) ──
@@ -6044,7 +6349,7 @@ function applyProjectData(data, filename, filePath = null) {
           if (o.__shapeType === "triangle" && o.type === "polygon") {
             const sx = o.scaleX || 1;
             const sy = o.scaleY || 1;
-            if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || o.flipX || o.flipY) {
+            if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || o.flipX || o.flipY || o.skewX || o.skewY) {
               bakeTriangleScaleIntoPoints(o);
             } else {
               if (Array.isArray(o.points) && o.points.length >= 3) {
@@ -6061,23 +6366,16 @@ function applyProjectData(data, filename, filePath = null) {
           // Trapezi
           if (o.__shape && o.__shape.type === "trapezoid") {
             try {
-              const model = TrapezoidModel.fromJSON(o.__shape, mm2px);
-              // Le misure salvate in __shape (mm -> px) SONO la dimensione reale
-              // del trapezio: ricostruiamo i punti senza vincolarli all'altezza
-              // del bounding box. Per una forma ruotata getBoundingRect(true)
-              // restituisce l'altezza dell'AABB ruotato (non l'altezza propria
-              // del trapezio), che spesso e' piu' piccola -> computePointsFit lo
-              // rimpiccioliva ad ogni apertura (tessere "minuscole"). Per le
-              // forme dritte il risultato e' identico a prima: nessuna regressione.
-              const pts = model.computePoints();
-              if (o.type === "polygon") {
-                o.points = pts;
-                o.__shapeType = "trapezoid";
-              }
+              // (24/12/2026) La forma vera sono i PUNTI scritti nel file: è quello
+              // che si vedeva salvando. Prima li si rifaceva dai mm di __shape
+              // con la calibrazione di OGGI: cambiata la calibrazione, trapezi e
+              // settori riaprivano di un'altra misura rispetto alle altre
+              // tessere. I mm di __shape si rileggono dai punti, qui sotto.
+              if (o.type === "polygon") o.__shapeType = "trapezoid";
               if (o.type === "polygon") {
                 const sx = o.scaleX || 1;
                 const sy = o.scaleY || 1;
-                if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || o.flipX || o.flipY) {
+                if (Math.abs(sx) !== 1 || Math.abs(sy) !== 1 || o.flipX || o.flipY || o.skewX || o.skewY) {
                   bakeTrapezoidScaleIntoPoints(o);
                 } else {
                   const m = TrapezoidModel.fromPoints(o.points);
@@ -6096,7 +6394,19 @@ function applyProjectData(data, filename, filePath = null) {
           }
 
           // Settori
-          if (o.__shapeType === "sector" && o.__shape) {
+          // (24/12/2026) Il settore del file è GIÀ giusto: path, posizione,
+          // angolo, scala, specchio, inclinazione, opacità, texture, 👻 e 🔒.
+          // Prima lo si buttava e se ne faceva uno nuovo ricopiando una lista di
+          // campi in cui mancava lo specchio (i quarti girati con ⬌ ⬍ tornavano
+          // «com'erano nati»), l'inclinazione e l'opacità, e il nuovo finiva
+          // SOPRA tutte le altre tessere. Adesso si tiene quello del file.
+          const settoreIntero = o.type === "path" && Array.isArray(o.path) && o.path.length > 2;
+          if (o.__shapeType === "sector" && settoreIntero) {
+            if (!o.customId) o.customId = generateUID();
+            if (typeof applyHandlePreset === "function") applyHandlePreset(o);
+            if (typeof updateHandlesSpacing === "function") updateHandlesSpacing(o);
+          } else if (o.__shapeType === "sector" && o.__shape) {
+            // Riserva: un file rovinato, senza il path. Si rifà dal modello.
             try {
               const model = CircleSectorModel.fromJSON(o.__shape, mm2px);
               const pathData = model.getPath(0, 0);
@@ -6111,6 +6421,11 @@ function applyProjectData(data, filename, filePath = null) {
                 angle: o.angle || 0,
                 scaleX: o.scaleX || 1,
                 scaleY: o.scaleY || 1,
+                flipX: !!o.flipX,
+                flipY: !!o.flipY,
+                skewX: o.skewX || 0,
+                skewY: o.skewY || 0,
+                opacity: o.opacity == null ? 1 : o.opacity,
                 __shapeType: "sector",
                 __shape: o.__shape,
                 customId: o.customId || generateUID()
@@ -6136,8 +6451,10 @@ function applyProjectData(data, filename, filePath = null) {
                 if (o[k] !== undefined) newSector[k] = o[k];
               });
 
+              const posto = canvas.getObjects().indexOf(o);
               canvas.remove(o);
-              canvas.add(newSector);
+              if (posto >= 0) canvas.insertAt(newSector, posto);
+              else canvas.add(newSector);
               // Maniglie coerenti coi settori + coords aggiornate (evita che il
               // riquadro di selezione appaia sfasato finche' non si interagisce).
               if (typeof applyHandlePreset === "function") applyHandlePreset(newSector);
@@ -6146,6 +6463,18 @@ function applyProjectData(data, filename, filePath = null) {
             } catch (err) {
               console.warn("Errore ricostruzione settore", err);
             }
+          }
+
+          // Una tessera si può SEMPRE cliccare. Salvando (anche da solo, ogni
+          // minuto) col lazo o col pennello selezione accesi, nel file finiva il
+          // loro «non cliccabile» di passaggio, e riaprendo le tessere erano
+          // morte. Così tornano vive anche quelle dei file già rovinati.
+          if (!o.__isBackground && !isWatercolorOrFreehand(o)) o.set({ selectable: true, evented: true });
+
+          // Il 🔒 del file (i cinque blocchi) diventa il lucchetto intero: così
+          // l'annulla lo ricorda anche dopo la riapertura.
+          if (o.lockMovementX && o.lockRotation && !o.__isBackground && !isWatercolorOrFreehand(o)) {
+            applicaLucchetto(o, true);
           }
 
           // Texture Pattern: la ricostruzione NON si fa piu' qui dentro al
@@ -6165,7 +6494,7 @@ function applyProjectData(data, filename, filePath = null) {
         await new Promise((resolveTex) => {
           try {
             rebuildAllTextureFills(
-              canvas.getObjects(),
+              foglieDi(canvas.getObjects()), // anche dentro i gruppi
               function (frac) {
                 if (typeof window.__loaderSubProgress === "function") {
                   try { window.__loaderSubProgress(0.45 + Math.max(0, Math.min(1, frac)) * 0.45, "Texture"); } catch (e) {}
@@ -6278,6 +6607,12 @@ function applyProjectData(data, filename, filePath = null) {
 }
 
 // ============== PROGETTI: APRI/SALVA ==============
+function eUnProgetto(d) {
+  if (!d || typeof d !== "object") return false;
+  const tela = d.canvas && typeof d.canvas === "string" ? null : d.canvas || d;
+  return typeof d.canvas === "string" || Array.isArray(tela && tela.objects);
+}
+
 if (openProjectBtn) {
   openProjectBtn.addEventListener("click", async () => {
     if (!window.projectAPI?.openProjectDialog) {
@@ -6296,6 +6631,13 @@ if (openProjectBtn) {
       }
 
       const projectData = typeof res.content === "string" ? JSON.parse(res.content) : res.content;
+
+      // (Caccia ai bug, 24/12/2026) Un file che non è un progetto (una palladiana,
+      // un .json qualsiasi) svuotava il foglio e diceva «Progetto caricato».
+      if (!eUnProgetto(projectData)) {
+        flashToast(__t("toast.project.notProject", null, "❌ Questo file non è un progetto di Mosaica: il foglio resta com'è"));
+        return;
+      }
 
       await applyProjectData(projectData, res.filename, res.path);
     } catch (e) {
@@ -6347,7 +6689,7 @@ if (saveProjectBtn) {
       // Texture: NON si baka piu' alcun dataURL per-tessera (era il killer della
       // RAM). Si sincronizzano solo i metadati leggeri dal pattern; le immagini
       // vengono scritte UNA volta sola nel registro (projectData.textures).
-      canvas.getObjects().forEach((o) => {
+      foglieDi(canvas.getObjects()).forEach((o) => {
         if (o.fill && o.fill.__texId) {
           o.__textureId = o.fill.__texId;
           o.__textureSpanMM = o.fill.__spanMM || o.__textureSpanMM || TEXTURE_SPAN_MM_DEFAULT;
@@ -6429,13 +6771,17 @@ if (saveProjectBtn) {
       };
 
       const json = JSON.stringify(projectData);
-      const res = await window.projectAPI.saveProject({ content: json });
 
-      // Ripristina sfondo
+      // Ripristina sfondo. (Caccia ai bug, 24/12/2026) Prima di chiamare il
+      // salvataggio, non dopo: se il file non si poteva scrivere, l'immagine di
+      // sfondo spariva dal foglio (e intanto mancava dietro alla finestra).
       if (tempBackground) {
         canvas.add(tempBackground);
         canvas.sendToBack(tempBackground);
+        tempBackground = null;
       }
+
+      const res = await window.projectAPI.saveProject({ content: json, path: currentProjectPath });
 
       if (res?.canceled) {
         flashToast(__t("toast.project.saveCancelled", null, "Salvataggio annullato"));
@@ -6459,6 +6805,19 @@ if (saveProjectBtn) {
 // ============== AUTO-OPEN ==============
 async function tryAutoOpen() {
   try {
+    // Mosaica si è ricaricata da sola (cambio di lingua): si riprende da lì.
+    let ripresa = null;
+    try {
+      ripresa = JSON.parse(sessionStorage.getItem("mwp_ripresa") || "null");
+      sessionStorage.removeItem("mwp_ripresa");
+    } catch (_) {}
+    if (ripresa && ripresa.path && window.projectAPI?.readForResume) {
+      const p = await window.projectAPI.readForResume(ripresa.path);
+      if (p && p.content) {
+        await applyProjectData(JSON.parse(p.content), p.filename, ripresa.nuovo ? null : p.path);
+        return;
+      }
+    }
     const project = await window.projectAPI?.tryAutoOpen();
     if (!project?.content) return;
 
@@ -6942,7 +7301,9 @@ async function exportPdfWithMode(mode) {
     }
 
     const result = await window.desktopAPI?.exportPDFImage({ imgData: dataURL, orientation });
-    if (result) flashToast(__t("toast.pdf.done", null, "✅ PDF A4 esportato a 300 DPI"));
+    if (result && result.error) flashToast(__t("toast.export.locked", { error: result.error }, `❌ File non scritto: ${result.error}`));
+    else if (result) flashToast(__t("toast.pdf.done", null, "✅ PDF A4 esportato a 300 DPI"));
+    else flashToast(__t("toast.export.cancelled", null, "Esportazione annullata"));
   } catch (err) {
     console.error("Errore export PDF:", err);
     flashToast(__t("toast.pdf.error", null, "❌ Errore durante l'export PDF"));
@@ -6992,8 +7353,10 @@ async function renderConfiguredCanvas(mode, CW, CH, multiplier) {
                 opacity: 0.22,
                 __isBackground: true
               });
-              img.scaleToWidth(CW);
-              img.scaleToHeight(CH);
+              // (Caccia ai bug, 24/12/2026) scaleToWidth e scaleToHeight cambiano
+              // tutte e due le scale: vinceva l'ultima, e sul foglio orizzontale
+              // la carta copriva solo la metà sinistra. Qui come sul foglio vero.
+              img.set({ scaleX: CW / (img.width || CW), scaleY: CH / (img.height || CH) });
               tempFabric.add(img);
               tempFabric.sendToBack(img);
               resolve();
@@ -7572,10 +7935,13 @@ function sliceCircleAction(isAltKey) {
     return;
   }
 
+  if (fermatoDalLucchetto(obj)) return;
+
   const numSlices = isAltKey ? 2 : 4;
   const sweepDeg = 360 / numSlices;
-  const cx = obj.left; // centro originale
-  const cy = obj.top;
+  const c0 = obj.getCenterPoint(); // centro originale
+  const cx = c0.x;
+  const cy = c0.y;
   const rx = obj.getScaledWidth() / 2;
   const ry = obj.getScaledHeight() / 2;
   const fillColor = obj.fill || "#78a0ff";
@@ -7737,11 +8103,15 @@ function radialDuplicateAction() {
   }
 
   // Helper: rende un clone completamente indipendente dall'originale.
-  // newLeft / newTop sono già coordinate ASSOLUTE del canvas (calcolate dal chiamante).
-  function finalizeClone(clone, source, newLeft, newTop) {
+  // dx / dy = di quanto spostarlo rispetto all'originale, sul foglio.
+  function finalizeClone(clone, source, dx, dy) {
+    // La posa VERA sul foglio (24/12/2026): in una selezione girata, scalata o
+    // specchiata le copie finivano sparpagliate.
+    const posa = posaSulFoglio(source);
+    Object.keys(posa).forEach((k) => (clone[k] = posa[k]));
     clone.set({
-      left: newLeft,
-      top: newTop,
+      left: posa.left + dx,
+      top: posa.top + dy,
       selectable: true,
       evented: true,
       hasControls: true,
@@ -7772,19 +8142,15 @@ function radialDuplicateAction() {
   const OFFSET_Y_MULTI = 25;
 
   if (active.type === "group") {
-    // Gruppo statico: i figli hanno left/top RELATIVI al centro del gruppo.
-    // Coord assolute = groupCenter + (objLeft, objTop)
+    // Gruppo statico: i figli hanno la posa RELATIVA al gruppo (posaSulFoglio).
     const items = active.getObjects();
-    const groupCenter = active.getCenterPoint();
 
     const promises = items.map(
       (obj) =>
         new Promise((res) => {
           obj.clone(
             (cl) => {
-              const absX = groupCenter.x + (obj.left || 0);
-              const absY = groupCenter.y + (obj.top || 0);
-              finalizeClone(cl, obj, absX + OFFSET_X_MULTI, absY + OFFSET_Y_MULTI);
+              finalizeClone(cl, obj, OFFSET_X_MULTI, OFFSET_Y_MULTI);
               res(cl);
             },
             ["__shape", "__shapeType", "customId", "__isFreehand", "__isBackground"]
@@ -7803,20 +8169,16 @@ function radialDuplicateAction() {
     });
   } else if (active.type === "activeSelection") {
     // Selezione multipla → duplica ciascun oggetto.
-    // In una ActiveSelection di Fabric, i figli hanno left/top RELATIVI al
-    // centro della selezione. Per posizionarli correttamente nel canvas
-    // serve la conversione: absolute = selectionCenter + (objLeft, objTop).
+    // In una ActiveSelection di Fabric i figli hanno la posa RELATIVA al
+    // riquadro (posaSulFoglio).
     const items = active._objects || [];
-    const selCenter = active.getCenterPoint();
 
     const promises = items.map(
       (obj) =>
         new Promise((res) => {
           obj.clone(
             (cl) => {
-              const absX = selCenter.x + (obj.left || 0);
-              const absY = selCenter.y + (obj.top || 0);
-              finalizeClone(cl, obj, absX + OFFSET_X_MULTI, absY + OFFSET_Y_MULTI);
+              finalizeClone(cl, obj, OFFSET_X_MULTI, OFFSET_Y_MULTI);
               res(cl);
             },
             ["__shape", "__shapeType", "customId", "__isFreehand", "__isBackground"]
@@ -7838,9 +8200,7 @@ function radialDuplicateAction() {
     // Posizione copia: stessa quota verticale, spostata solo sull'asse X.
     active.clone(
       (clone) => {
-        const absX = (active.left || 0) + OFFSET_X_SINGLE;
-        const absY = (active.top || 0) + OFFSET_Y_SINGLE;
-        finalizeClone(clone, active, absX, absY);
+        finalizeClone(clone, active, OFFSET_X_SINGLE, OFFSET_Y_SINGLE);
         canvas.add(clone);
         canvas.setActiveObject(clone);
         selectedObj = clone;
@@ -8142,6 +8502,8 @@ try {
 
     const btn = document.createElement("button");
     btn.id = "newProjectBtn";
+    btn.setAttribute("data-i18n", "ui.newProject.label");
+    btn.setAttribute("data-i18n-title", "ui.newProject.tooltip");
     btn.textContent = __t("ui.newProject.label", null, "Nuovo progetto");
     btn.title = __t("ui.newProject.tooltip", null, "Crea nuovo progetto (canvas vuoto)");
     btn.className = "bgBtn";
@@ -8155,6 +8517,7 @@ try {
 
     // ── Funzione che esegue effettivamente il reset del progetto ──
     function executeNewProject() {
+      chiudiSelettori();
       // Cancella un eventuale pushState in debounce dal progetto precedente
       if (_pushDebounceTimer) {
         clearTimeout(_pushDebounceTimer);
@@ -8295,6 +8658,7 @@ try {
     });
 
     if (openModals.length === 0) return;
+    if (openModals.some((m) => m.dataset.escSuo)) return; // ci pensa lui
 
     // Se ce n'è più di uno aperto, chiudi quello con z-index maggiore
     // (= visivamente in cima); se sono pari, prendi l'ultimo nel DOM.
@@ -8496,7 +8860,7 @@ try {
     }, 600);
     // ── Avviso modalità schermo intero ────────────────────────────────────
     setTimeout(() => {
-      flashTopToast("⛶ Premi ESC per uscire dalla modalità schermo intero", 6000);
+      flashTopToast(__t("toast.fullscreen.esc", null, "⛶ Premi ESC per uscire dalla modalità schermo intero"), 6000);
     }, 900);
   };
 })();
@@ -8561,6 +8925,17 @@ function createFreehandPreview(obj) {
     d = obj.path;
   }
 
+  // (Caccia ai bug, 24/12/2026) Le linee di penna sono PressurePath: hanno i
+  // punti, non un «path». Nell'elenco erano tutte lo stesso trattino dritto.
+  let suPunti = null;
+  if (!d && Array.isArray(obj.points) && obj.points.length) {
+    const passo = Math.max(1, Math.ceil(obj.points.length / 200));
+    const pts = obj.points.filter((_, i) => i % passo === 0 || i === obj.points.length - 1);
+    d = pts.map((p, i) => `${i ? "L" : "M"} ${+p.x.toFixed(2)} ${+p.y.toFixed(2)}`).join(" ");
+    if (pts.length === 1) d += ` L ${+(pts[0].x + 0.01).toFixed(2)} ${+pts[0].y.toFixed(2)}`;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    suPunti = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
   if (!d) {
     d = "M 8 20 L 74 20";
   }
@@ -8568,13 +8943,15 @@ function createFreehandPreview(obj) {
   pathEl.setAttribute("d", d);
 
   // Usa width / height / pathOffset dell’oggetto, così la penna non sparisce
-  const w = Math.max(1, obj.width || 1);
-  const h = Math.max(1, obj.height || 1);
+  const w = Math.max(1, suPunti ? suPunti.w : obj.width || 1);
+  const h = Math.max(1, suPunti ? suPunti.h : obj.height || 1);
   const scale = Math.min((W - PAD * 2) / w, (H - PAD * 2) / h);
-  const offX = obj.pathOffset?.x || 0;
-  const offY = obj.pathOffset?.y || 0;
-  const tx = (W - w * scale) / 2 - offX * scale;
-  const ty = (H - h * scale) / 2 - offY * scale;
+  // pathOffset è il CENTRO del riquadro: il centro della linea va al centro
+  // della casella (prima la linea usciva dal riquadro).
+  const cx = suPunti ? suPunti.x + suPunti.w / 2 : obj.pathOffset ? obj.pathOffset.x : w / 2;
+  const cy = suPunti ? suPunti.y + suPunti.h / 2 : obj.pathOffset ? obj.pathOffset.y : h / 2;
+  const tx = W / 2 - cx * scale;
+  const ty = H / 2 - cy * scale;
 
   pathEl.setAttribute("transform", `translate(${tx} ${ty}) scale(${scale})`);
   svg.appendChild(pathEl);
@@ -8612,7 +8989,7 @@ function renderFreehandListModal() {
 
   const selectAllLabel = document.createElement("span");
   selectAllLabel.style.cssText = "font-size:13px;color:#cfe;";
-  selectAllLabel.textContent = `${freehands.length} linee disponibili`;
+  selectAllLabel.textContent = __t("ui.freehand.available", { n: freehands.length }, `${freehands.length} linee disponibili`);
 
   const selectAllBtn = document.createElement("button");
   selectAllBtn.textContent = __t("ui.freehand.selectAll", null, "☑ Seleziona tutte");
@@ -8625,7 +9002,9 @@ function renderFreehandListModal() {
     container.querySelectorAll('input[type="checkbox"][data-index]').forEach((chk) => {
       chk.checked = allSelected;
     });
-    selectAllBtn.textContent = allSelected ? "☐ Deseleziona tutte" : "☑ Seleziona tutte";
+    selectAllBtn.textContent = allSelected
+      ? __t("ui.freehand.deselectAll", null, "☐ Deseleziona tutte")
+      : __t("ui.freehand.selectAll", null, "☑ Seleziona tutte");
     selectAllBtn.style.background = allSelected ? "#555" : "#e74c3c";
   });
 
@@ -8976,16 +9355,21 @@ async function exportFreehandLines(selectedPaths, format, mode) {
     canvas.requestRenderAll();
   }
 
-  await window.desktopAPI.exportFreehand({
+  // (Caccia ai bug, 24/12/2026) Prima diceva «esportati» anche con tutte le
+  // finestre annullate o coi file non scritti: ora conta quelli scritti davvero.
+  const esito = await window.desktopAPI.exportFreehand({
     type: isSVG ? "svg" : "png",
     files: filesToSave
   });
+  if (esito && esito.error) return flashToast(__t("toast.export.locked", { error: esito.error }, `❌ File non scritto: ${esito.error}`));
+  const scritti = esito && typeof esito.saved === "number" ? esito.saved : esito ? filesToSave.length : 0;
+  if (!scritti) return flashToast(__t("toast.export.cancelled", null, "Esportazione annullata"));
 
   flashToast(
     __t(
       "toast.exportMulti.done",
-      { count: filesToSave.length, kind: isSVG ? "SVG" : "PNG", w: CW * MULTIPLIER, h: CH * MULTIPLIER },
-      `✅ Esportati ${filesToSave.length} file ${isSVG ? "SVG" : "PNG"} (${CW * MULTIPLIER}×${CH * MULTIPLIER} px)!`
+      { count: scritti, kind: isSVG ? "SVG" : "PNG", w: CW * MULTIPLIER, h: CH * MULTIPLIER },
+      `✅ Esportati ${scritti} file ${isSVG ? "SVG" : "PNG"} (${CW * MULTIPLIER}×${CH * MULTIPLIER} px)!`
     )
   );
 }
@@ -9014,7 +9398,7 @@ function renderFreehandExportModal() {
     "display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;padding:6px 10px;background:#222;border-radius:8px;border:1px solid #555;";
   const selectAllLabel = document.createElement("span");
   selectAllLabel.style.cssText = "font-size:13px;color:#cfe;";
-  selectAllLabel.textContent = `${freehands.length} linee disponibili`;
+  selectAllLabel.textContent = __t("ui.freehand.available", { n: freehands.length }, `${freehands.length} linee disponibili`);
   const selectAllBtn = document.createElement("button");
   selectAllBtn.textContent = __t("ui.freehand.selectAll", null, "☑ Seleziona tutte");
   selectAllBtn.style.cssText =
@@ -9024,7 +9408,9 @@ function renderFreehandExportModal() {
   selectAllBtn.addEventListener("click", () => {
     allSelected = !allSelected;
     container.querySelectorAll('input[type="checkbox"][data-index]').forEach((chk) => (chk.checked = allSelected));
-    selectAllBtn.textContent = allSelected ? "☐ Deseleziona tutte" : "☑ Seleziona tutte";
+    selectAllBtn.textContent = allSelected
+      ? __t("ui.freehand.deselectAll", null, "☐ Deseleziona tutte")
+      : __t("ui.freehand.selectAll", null, "☑ Seleziona tutte");
     selectAllBtn.style.background = allSelected ? "#555" : "#2b6cff";
   });
 
@@ -9182,7 +9568,8 @@ async function exportFullCanvasPNG() {
       finalDataURL = await composeOnWhiteBackground(transparentDataURL, CW * MULTIPLIER, CH * MULTIPLIER);
     }
 
-    await window.desktopAPI.exportFullPNG(finalDataURL);
+    const salvato = await window.desktopAPI.exportFullPNG(finalDataURL);
+    if (!salvato) return flashToast(__t("toast.export.cancelled", null, "Esportazione annullata"));
 
     flashToast(__t("toast.png.done", { w: CW * MULTIPLIER, h: CH * MULTIPLIER }, `✅ PNG completo esportato (${CW * MULTIPLIER}×${CH * MULTIPLIER} px – calibrazione mm preservata)`));
   } catch (err) {
@@ -9349,6 +9736,11 @@ function rotateCanvasContent(degrees) {
   const CW = degrees === 90;
   const oldW = canvas.lowerCanvasEl ? canvas.lowerCanvasEl.width : canvas.getWidth();
   const oldH = canvas.lowerCanvasEl ? canvas.lowerCanvasEl.height : canvas.getHeight();
+  // Le posizioni degli oggetti sono in px del foglio, non della memoria della
+  // tela (che è 2–8 volte più fitta): coi px fisici il quadrato di partenza di
+  // un progetto nuovo finiva a 43 cm, fuori dal foglio.
+  const foglioW = canvas.getWidth();
+  const foglioH = canvas.getHeight();
 
   // ── 0. Blocca gli eventi di storia durante tutta la rotazione ────────────────
   const prevApplying = isApplyingSnapshot;
@@ -9397,15 +9789,17 @@ function rotateCanvasContent(degrees) {
     let newCx, newCy;
 
     if (CW) {
-      newCx = oldH - cp.y;
+      newCx = foglioH - cp.y;
       newCy = cp.x;
     } else {
       newCx = cp.y;
-      newCy = oldW - cp.x;
+      newCy = foglioW - cp.x;
     }
 
-    obj.setPositionByOrigin(new fabric.Point(newCx, newCy), "center", "center");
+    // prima l'angolo, poi il centro: con l'origine nell'angolo (il quadrato di
+    // partenza) è l'angolo a decidere dove cade il centro
     obj.angle = ((obj.angle || 0) + degrees + 360) % 360;
+    obj.setPositionByOrigin(new fabric.Point(newCx, newCy), "center", "center");
     obj.setCoords();
   });
 
@@ -9480,10 +9874,15 @@ function rotateCanvasContent(degrees) {
   resetZoomAndPan();
   canvas.renderAll();
   isApplyingSnapshot = false;
+  // Il foglio non sta nella storia: un Ctrl+Z rimetteva gli oggetti di prima sul
+  // foglio di adesso. La storia riparte dal foglio girato (si gira a lavoro non
+  // ancora cominciato: la guardia sui pulsanti).
+  undoStack = [];
+  redoStack = [];
   pushState();
 
   const orient = A4_MM_W >= A4_MM_H ? "Orizzontale" : "Verticale";
-  flashToast(__t("toast.canvas.flipped", { orient: __t("canvas.orient." + (orient === "verticale" ? "vertical" : "horizontal"), null, orient), w: Math.round(A4_MM_W), h: Math.round(A4_MM_H) }, `🔄 Canvas ${orient} (${Math.round(A4_MM_W)} × ${Math.round(A4_MM_H)} mm)`));
+  flashToast(__t("toast.canvas.flipped", { orient: __t("canvas.orient." + (orient === "Verticale" ? "vertical" : "horizontal"), null, orient), w: Math.round(A4_MM_W), h: Math.round(A4_MM_H) }, `🔄 Canvas ${orient} (${Math.round(A4_MM_W)} × ${Math.round(A4_MM_H)} mm)`));
 }
 
 /** Forza orientamento verticale (portrait A4). Se è già verticale non fa nulla. */
@@ -9572,7 +9971,7 @@ try {
   if (enterBtn) {
     enterBtn.addEventListener("click", () => {
       setFs(true);
-      flashTopToast("⛶ Premi ESC per uscire dalla modalità schermo intero", 5000);
+      flashTopToast(__t("toast.fullscreen.esc", null, "⛶ Premi ESC per uscire dalla modalità schermo intero"), 5000);
     });
   }
   if (exitBtn) {

@@ -360,6 +360,24 @@
   // ───────────────────────────────────────────────────────────
   //  AUTOSAVE PERIODICO
   // ───────────────────────────────────────────────────────────
+  // (Caccia ai bug, 24/12/2026) Cambiando lingua Mosaica si ricarica: il lavoro
+  // non salvato spariva e il progetto aperto non tornava. Qui si salva e si
+  // lascia scritto da dove riprendere (lo legge tryAutoOpen in renderer.js).
+  let ultimoFile = null;
+  async function preparaRicarica() {
+    const c = getCanvas();
+    const aperto = getProjectPath();
+    if (!c || (!aperto && countRealObjects(c) < 2 && !ultimoFile)) return false;
+    for (let i = 0; i < 100 && saving; i++) await new Promise((r) => setTimeout(r, 50));
+    ultimoFile = aperto && !dirty ? aperto : null;
+    if (!ultimoFile) await doPeriodicSave(true);
+    if (!ultimoFile) return false;
+    try {
+      sessionStorage.setItem("mwp_ripresa", JSON.stringify({ path: ultimoFile, nuovo: !aperto }));
+    } catch (_) {}
+    return true;
+  }
+
   async function doPeriodicSave(force = false) {
     if (saving || isClosing) return;
     const c = getCanvas();
@@ -422,6 +440,7 @@
 
       lastSaveTime = Date.now();
       dirty = false;
+      ultimoFile = (result && result.path) || projectPath || null;
       showStatusBadge("salvato");
       setTimeout(hideStatusBadge, STATUS_DONE_VISIBLE_MS);
     } catch (e) {
@@ -543,6 +562,10 @@
     c.on("object:modified", markDirty);
     c.on("object:removed", markDirty);
     c.on("path:created", markDirty);
+    // Una voce nuova di Ctrl+Z (renderer.js, pushState): colore, texture,
+    // specchio, frecce, spunta e cursori cambiano la tessera senza nessuno degli
+    // eventi qui sopra (Caccia ai bug, 24/12/2026).
+    c.on("mosaica:storia", markDirty);
     console.log("[autoSave] Hook canvas installati ✔");
   }
 
@@ -838,6 +861,7 @@
     window.autoSave = {
       triggerSave: () => doPeriodicSave(true),
       triggerCloseSave: doCloseSave,
+      preparaRicarica,
       cancelCloseDialog: cancelClose,
       getState: () => ({
         dirty,

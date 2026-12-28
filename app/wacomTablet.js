@@ -153,16 +153,16 @@ function __wt(key, params, fallback) {
     // il modulo wacomTablet viene re-istanziato e le label nascono già
     // tradotte. Il fallback IT garantisce funzionamento anche se window.i18n
     // non è ancora pronto al primo passaggio.
-    none:               { label: __wt("wacom.action.none",            null, "Nessuna azione"),         icon: "⊘" },
-    "right-click":      { label: __wt("wacom.action.rightClick",      null, "Click destro (default)"),  icon: "🖱️" },
-    "double-click":     { label: __wt("wacom.action.doubleClick",     null, "Doppio click"),            icon: "⚡" },
-    eraser:             { label: __wt("wacom.action.eraser",          null, "Gomma rapida"),            icon: "🧼" },
-    pan:                { label: __wt("wacom.action.pan",             null, "Pan canvas (Alt+trascina)"), icon: "✋" },
-    undo:               { label: __wt("wacom.action.undo",            null, "Annulla (Ctrl+Z)"),        icon: "↩️" },
-    redo:               { label: __wt("wacom.action.redo",            null, "Ripeti (Ctrl+Shift+Z)"),         icon: "↪️" },
-    "toggle-freehand":  { label: __wt("wacom.action.toggleFreehand",  null, "Toggle Penna"),            icon: "✏️" },
-    "toggle-watercolor":{ label: __wt("wacom.action.toggleWatercolor",null, "Toggle Acquerello"),       icon: "💧" },
-    "toggle-lasso":     { label: __wt("wacom.action.toggleLasso",     null, "Toggle Lazo"),             icon: "⭕" }
+    none:               { i18n: "wacom.action.none",            label: "Nessuna azione",         icon: "⊘" },
+    "right-click":      { i18n: "wacom.action.rightClick",      label: "Click destro (default)",  icon: "🖱️" },
+    "double-click":     { i18n: "wacom.action.doubleClick",     label: "Doppio click",            icon: "⚡" },
+    eraser:             { i18n: "wacom.action.eraser",          label: "Gomma rapida",            icon: "🧼" },
+    pan:                { i18n: "wacom.action.pan",             label: "Pan canvas (Alt+trascina)", icon: "✋" },
+    undo:               { i18n: "wacom.action.undo",            label: "Annulla (Ctrl+Z)",        icon: "↩️" },
+    redo:               { i18n: "wacom.action.redo",            label: "Ripeti (Ctrl+Shift+Z)",         icon: "↪️" },
+    "toggle-freehand":  { i18n: "wacom.action.toggleFreehand",  label: "Toggle Penna",            icon: "✏️" },
+    "toggle-watercolor":{ i18n: "wacom.action.toggleWatercolor",label: "Toggle Acquerello",       icon: "💧" },
+    "toggle-lasso":     { i18n: "wacom.action.toggleLasso",     label: "Toggle Lazo",             icon: "⭕" }
   };
 
   // ════════════════════════════════════════════════════════════════════
@@ -471,6 +471,32 @@ function __wt(key, params, fallback) {
   // ════════════════════════════════════════════════════════════════════
   // TASTI LATERALI PENNA — handler + listener fallback
   // ════════════════════════════════════════════════════════════════════
+  // (Caccia ai bug, 24/12/2026) UNA pressione del tasto arriva fino a tre volte:
+  // pointerdown, contextmenu e auxclick. Ognuna faceva partire l'azione: «Annulla»
+  // annullava tre passi, «Accendi/spegni» si accendeva e si rispegneva. Conta la
+  // prima; le altre si ignorano finché il tasto è giù e per un attimo dopo.
+  const ECO_TASTO_MS = 450;
+  let _ecoTasto = { which: null, giu: false, t: 0 };
+  function _ecoDelloStessoTasto(which, e) {
+    const ora = Date.now();
+    const pressione = e && e.type === "pointerdown";
+    const eco = !pressione && _ecoTasto.which === which && (_ecoTasto.giu || ora - _ecoTasto.t < ECO_TASTO_MS);
+    if (!eco) {
+      _ecoTasto = { which, giu: pressione, t: ora };
+      if (pressione) {
+        const su = () => {
+          _ecoTasto.giu = false;
+          _ecoTasto.t = Date.now();
+          window.removeEventListener("pointerup", su, true);
+          window.removeEventListener("pointercancel", su, true);
+        };
+        window.addEventListener("pointerup", su, true);
+        window.addEventListener("pointercancel", su, true);
+      }
+    }
+    return eco;
+  }
+
   function _handlePenButton(which, e) {
     const action = which === "lower" ? prefs.penLowerButtonAction : prefs.penUpperButtonAction;
 
@@ -488,6 +514,9 @@ function __wt(key, params, fallback) {
       e.stopPropagation();
     } catch (_) {}
 
+    if (_ecoDelloStessoTasto(which, e)) return;
+    if (typeof window.finestraAperta === "function" && window.finestraAperta()) return;
+
     switch (action) {
       case "double-click":
         _simulateDoubleClickAt(e);
@@ -497,6 +526,8 @@ function __wt(key, params, fallback) {
         if (typeof window.flashToast === "function") window.flashToast(__wt("wacom.toast.eraser", null, "🧼 Gomma (tasto penna)"));
         break;
       case "pan":
+        // il pan vero lo fa renderer.js (prima si accendeva solo la bandiera)
+        if (typeof window.avviaPanTenuto === "function") window.avviaPanTenuto(e);
         window.isAltPanning = true;
         const release = () => {
           window.isAltPanning = false;
@@ -874,7 +905,8 @@ function __wt(key, params, fallback) {
       const opt = document.createElement("option");
       opt.value = key;
       const a = PEN_BUTTON_ACTIONS[key];
-      opt.textContent = `${a.icon}  ${a.label}`;
+      // l'etichetta si traduce adesso: quando questo file parte, la lingua non è ancora arrivata
+      opt.textContent = `${a.icon}  ${a.i18n ? __wt(a.i18n, null, a.label) : a.label}`;
       if (key === currentValue) opt.selected = true;
       sel.appendChild(opt);
     });

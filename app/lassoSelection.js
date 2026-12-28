@@ -52,6 +52,15 @@ function _canvas() {
   return window.canvas || null;
 }
 
+  // Testi nella lingua scelta (col ripiego in italiano).
+  function __lt(key, params, fallback) {
+    try {
+      const v = window.i18n && typeof window.i18n.t === "function" ? window.i18n.t(key, params) : key;
+      if (v && v !== key) return v;
+    } catch (_) {}
+    return fallback;
+  }
+
 // Point-in-polygon classico (ray casting). Funziona anche con poligoni
 // non convessi (cioè con il lazo che si autointerseca o ha rientranze).
 function pointInPolygon(pt, polygon) {
@@ -349,12 +358,12 @@ function onLassoMouseUp(opt) {
     canvas.setActiveObject(sel);
     canvas.requestRenderAll();
     if (typeof window.flashToast === "function") {
-      window.flashToast(`🎯 Lazo: ${toSelect.length} oggetti selezionati`);
+      window.flashToast(__lt("lasso.toast.selected", { n: toSelect.length }, `🎯 Lazo: ${toSelect.length} oggetti selezionati`));
     }
   } else {
     canvas.requestRenderAll();
     if (typeof window.flashToast === "function") {
-      window.flashToast("Lazo: nessun oggetto incluso");
+      window.flashToast(__lt("lasso.toast.none", null, "Lazo: nessun oggetto incluso"));
     }
   }
 }
@@ -431,7 +440,7 @@ function activateLasso() {
 
   canvas.requestRenderAll();
   if (typeof window.flashToast === "function") {
-    window.flashToast("🎯 Lazo attivato — trascina per selezionare");
+    window.flashToast(__lt("lasso.toast.on", null, "🎯 Lazo attivato — trascina per selezionare"));
   }
 }
 

@@ -29,8 +29,21 @@
 // diventa quasi un quadrato. La `curva` schiaccia PRIMA l'arco verso la
 // corda E1E2 (come senza tratti), e i tratti seguono le tangenti
 // dell'arco schiacciato: così il raccordo resta liscio anche lì. Solo
-// fino a 179,5° e con la curva sopra 0: su mezzo cerchio le due tangenti
-// sono parallele, a curva 0 stanno sulla stessa retta.
+// con la curva sopra 0 (a curva 0 le tangenti stanno sulla stessa retta).
+//
+// IL MEZZO CERCHIO E IL MEZZO OVALE (Mirko, 24/12/2026: «altezza ferma»).
+// Lì le due tangenti sono PARALLELE e T non c'è: ogni capo ha il suo limite,
+// T1 e T2, alto quanto la cima dell'arco (H, lungo la tangente). La tessera
+// non cresce: i lati salgono dritti e la curva si appiattisce sotto la stessa
+// cima, fino a quasi un rettangolo (è quello che fa il quarto col quadrato).
+// La curva da B = E1 + a·d a C = E2 + b·d è mezza ellisse di centro M = (B+C)/2
+// e semidiametri coniugati B − M e q·d, con q = √((H − a)(H − b)): così è
+// tangente a d in B e in C, e la cima resta ESATTAMENTE a H anche con due
+// tratti diversi (max di (a−b)/2·cosθ + q·sinθ = H − (a+b)/2). È sempre
+// un'affinità dell'arco intero, e nel path restano comandi «A»: due, divisi
+// alla cima. Così anche il mezzo cerchio intero (trappola 327): in un arco
+// solo, i capi arrotondati al centesimo di px spostavano il centro, e la
+// cima mancava fino a 0,2 mm. I mezzi cerchi già nei file restano com'erano.
 //
 // La regola è un'affinità che schiaccia perpendicolarmente alla corda, quindi
 // l'arco schiacciato è ancora un arco d'ellisse: nel path resta un comando
@@ -63,9 +76,14 @@ class CircleSectorModel {
     return 0.99;
   }
 
-  /** Si possono fare inizio e fine curvatura? (le tangenti dei capi si incontrano) */
+  /** Mezzo cerchio o mezzo ovale? (le tangenti dei capi sono parallele) */
+  get mezzo() {
+    return Math.abs(this.sweepDeg - 180) < 0.5;
+  }
+
+  /** Si possono fare inizio e fine curvatura? (fino a mezzo cerchio) */
   get conTratti() {
-    return this.sweepDeg < 179.5;
+    return this.sweepDeg < 179.5 || this.mezzo;
   }
 
   /** Ls = I − (1 − curva)·n nᵀ, lo schiacciamento verso la corda E1E2 (n = normale unitaria). */
@@ -83,7 +101,8 @@ class CircleSectorModel {
    * T, dove si incontrano le tangenti nei due capi dell'arco GIÀ
    * schiacciato dalla curva (così il tratto dritto si raccorda sempre
    * all'arco senza spigolo), e i vettori u = E1 − T, v = E2 − T.
-   * null se le tangenti non si incontrano (mezzo cerchio, o curva 0).
+   * T1 e T2 sono i limiti dei due capi: lo stesso T, tranne che sul mezzo
+   * cerchio (uno per capo, alti quanto la cima). null a curva 0.
    */
   tangenti(cx = 0, cy = 0) {
     if (!this.conTratti) return null;
@@ -91,6 +110,15 @@ class CircleSectorModel {
     const L = this._schiaccia(e);
     const sr = (this.startDeg * Math.PI) / 180;
     const er = sr + (this.sweepDeg * Math.PI) / 180;
+    if (this.mezzo) {
+      // w = dal centro alla cima dell'arco schiacciato: parallelo alle tangenti
+      const c0 = { x: -this.radiusX * Math.sin(sr), y: this.radiusY * Math.cos(sr) };
+      const w = { x: L[0] * c0.x + L[1] * c0.y, y: L[2] * c0.x + L[3] * c0.y };
+      if (!(Math.hypot(w.x, w.y) > 1e-9)) return null;
+      const T1 = { x: e.x1 + w.x, y: e.y1 + w.y },
+        T2 = { x: e.x2 + w.x, y: e.y2 + w.y };
+      return { T: null, T1, T2, u: { x: -w.x, y: -w.y }, v: { x: -w.x, y: -w.y }, w };
+    }
     const t1 = { x: -this.radiusX * Math.sin(sr), y: this.radiusY * Math.cos(sr) };
     const t2 = { x: -this.radiusX * Math.sin(er), y: this.radiusY * Math.cos(er) };
     const d1 = { x: L[0] * t1.x + L[1] * t1.y, y: L[2] * t1.x + L[3] * t1.y };
@@ -99,7 +127,7 @@ class CircleSectorModel {
     if (Math.abs(den) < 1e-9 * Math.hypot(d1.x, d1.y) * Math.hypot(d2.x, d2.y)) return null;
     const k = ((e.x2 - e.x1) * d2.y - (e.y2 - e.y1) * d2.x) / den;
     const T = { x: e.x1 + k * d1.x, y: e.y1 + k * d1.y };
-    return { T, u: { x: e.x1 - T.x, y: e.y1 - T.y }, v: { x: e.x2 - T.x, y: e.y2 - T.y } };
+    return { T, T1: T, T2: T, u: { x: e.x1 - T.x, y: e.y1 - T.y }, v: { x: e.x2 - T.x, y: e.y2 - T.y } };
   }
 
   /** Il settore si può schiacciare? (fino a mezzo cerchio) */
@@ -124,8 +152,8 @@ class CircleSectorModel {
     return this.schiacciabile ? this.curva : 1;
   }
   // I tratti dritti come FRAZIONE del segmento capo → T (fino al 99 %).
-  // Contano solo se le tangenti si incontrano: fino a 179,5° e con la
-  // curva sopra 0 (a curva 0 il lato è già tutto dritto).
+  // Contano solo fino a mezzo cerchio e con la curva sopra 0 (a curva 0 il
+  // lato è già tutto dritto).
   frazioni(cx = 0, cy = 0) {
     if (!(this.inizio > 0 || this.fine > 0) || !this.conTratti || this.curvaUsata < 0.001) return { f1: 0, f2: 0, tg: null };
     const tg = this.tangenti(cx, cy);
@@ -161,7 +189,28 @@ class CircleSectorModel {
       g01 = 0,
       g10 = 0,
       g11 = 1;
-    const tg = f1 > 0 || f2 > 0 ? fz.tg : null;
+    const tg = f1 > 0 || f2 > 0 ? fz.tg : this.mezzo && this.curvaUsata >= 0.001 ? this.tangenti(cx, cy) : null;
+    if (tg && this.mezzo) {
+      const w = tg.w;
+      B = { x: e.x1 + f1 * w.x, y: e.y1 + f1 * w.y };
+      C = { x: e.x2 + f2 * w.x, y: e.y2 + f2 * w.y };
+      const q = Math.sqrt(Math.max(0, (1 - f1) * (1 - f2)));
+      const M = { x: (B.x + C.x) / 2, y: (B.y + C.y) / 2 };
+      const b = { x: B.x - M.x, y: B.y - M.y }; // immagine di P(startDeg)
+      const s = { x: q * w.x, y: q * w.y }; // immagine di P(startDeg + 90°)
+      // K porta p1 = P(startDeg) in b e p2 = P(startDeg + 90°) in s
+      const sr = (this.startDeg * Math.PI) / 180;
+      const p1 = { x: this.radiusX * Math.cos(sr), y: this.radiusY * Math.sin(sr) },
+        p2 = { x: -this.radiusX * Math.sin(sr), y: this.radiusY * Math.cos(sr) };
+      const det = p1.x * p2.y - p1.y * p2.x;
+      const K = [
+        (b.x * p2.y - s.x * p1.y) / det,
+        (s.x * p1.x - b.x * p2.x) / det,
+        (b.y * p2.y - s.y * p1.y) / det,
+        (s.y * p1.x - b.y * p2.x) / det
+      ];
+      return { E1: { x: e.x1, y: e.y1 }, E2: { x: e.x2, y: e.y2 }, B, C, K, conTratti: f1 > 0 || f2 > 0, cima: { x: M.x + s.x, y: M.y + s.y } };
+    }
     if (tg) {
       const { T, u, v } = tg;
       B = { x: T.x + (1 - f1) * u.x, y: T.y + (1 - f1) * u.y };
@@ -253,7 +302,7 @@ class CircleSectorModel {
     const fz = this.frazioni(cx, cy);
     const f1 = fz.f1,
       f2 = fz.f2;
-    if (c >= 0.9999 && f1 === 0 && f2 === 0) {
+    if (c >= 0.9999 && f1 === 0 && f2 === 0 && !this.mezzo) {
       // il settore di sempre: la stessa stringa, al carattere
       return `M ${cx},${cy} L ${x1.toFixed(2)},${y1.toFixed(2)} A ${this.radiusX},${this.radiusY} 0 ${largeArc} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z`;
     }
@@ -275,7 +324,11 @@ class CircleSectorModel {
     } else {
       // stesso «large» e stesso verso: l'affinità ha determinante > 0
       const f = (v) => Number(v.toFixed(6));
-      parti.push(`A ${f(el.r1)},${f(el.r2)} ${f(el.phi)} ${largeArc} 1 ${fineCurva}`);
+      const A = `A ${f(el.r1)},${f(el.r2)} ${f(el.phi)}`;
+      if (cd.cima) {
+        // mezzo cerchio: due archi da un quarto, divisi alla cima
+        parti.push(`${A} 0 1 ${p4(cd.cima)}`, `${A} 0 1 ${fineCurva}`);
+      } else parti.push(`${A} ${largeArc} 1 ${fineCurva}`);
     }
     if (f2 > 0) parti.push(`L ${p2(E2)}`);
     parti.push("Z");
